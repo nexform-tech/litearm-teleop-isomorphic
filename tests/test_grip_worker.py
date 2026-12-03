@@ -395,6 +395,66 @@ def test_slave_status_maps_frames_to_received_and_watchdog():
         w.stop(timeout=5.0)
 
 
+def test_slave_status_maps_the_follower_measurement_and_target():
+    """8 维采集（issue #27）：从爪实测、连续目标、帧时间/序号、故障码透传。
+
+    ⚠ 这些字段**不是** `openness`/`position_mm` 的别名：后者是从主端帧收到
+    的值，前者是从爪自己的编码器与下发目标。采集端第 8 维取后者。
+    """
+    g = FakeGrip()
+    g.teleop_status_extra = {
+        "meas_rad": -0.5, "meas_open_rad": 0.61,
+        "target_rad": -0.4, "target_open_rad": 0.72,
+        "frame_rx_s": 1234.5, "frame_seq": 42,
+        "error_code": 1, "enabled": True, "meas_age_ms": 12.5,
+    }
+    w = GripWorker("can1", poll_s=0.02, gripper_factory=lambda _c: g)
+    try:
+        w.start()
+        time.sleep(0.15)
+        w.set_teleop(True, GripTeleopParams(ROLE_SLAVE))
+        time.sleep(0.25)
+        s = w.snapshot()
+        assert s.meas_rad == pytest.approx(-0.5)
+        assert s.meas_open_rad == pytest.approx(0.61)
+        assert s.target_rad == pytest.approx(-0.4)
+        assert s.target_open_rad == pytest.approx(0.72)
+        assert s.frame_rx_s == pytest.approx(1234.5)
+        assert s.frame_seq == 42
+        assert s.error_code == 1
+        assert s.enabled is True
+        assert s.meas_age == pytest.approx(0.0125)
+    finally:
+        w.stop(timeout=5.0)
+
+
+def test_status_reports_absent_gripper_columns_as_none_not_zero():
+    """旧 SDK 不返回这组键时，快照必须是 None/0，而不是伪装成"开度 0"。
+
+    判别力：把 `_optional_float` 换成 `float(... or 0.0)` 时本用例红 ——
+    采集端会把一个没有夹爪数据的帧当成"夹爪全闭"录进去。
+    """
+    g = FakeGrip()
+    w = GripWorker("can1", poll_s=0.02, gripper_factory=lambda _c: g)
+    try:
+        w.start()
+        time.sleep(0.15)
+        w.set_teleop(True, GripTeleopParams(ROLE_SLAVE))
+        time.sleep(0.25)
+        s = w.snapshot()
+        assert s.meas_rad is None
+        assert s.meas_open_rad is None
+        assert s.target_rad is None
+        assert s.target_open_rad is None
+        assert s.frame_rx_s is None
+        assert s.meas_age is None
+        assert s.frame_seq == 0
+        assert s.error_code == 0
+        assert s.enabled is False
+    finally:
+        w.stop(timeout=5.0)
+
+
 def test_slave_mismatch_warning_from_status():
     """§7.3：从端从 `position_mm / openness` 反推主端 travel ≈ 60 mm，
     与本端 120 mm 差太多 ⇒ 告警一次（挡"主从装了不同型号夹爪"）。

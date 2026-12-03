@@ -167,6 +167,15 @@ def factory_calibration_path() -> str:
 
 # ────────────────────────────── 前置 / 换算 ──────────────────────────────
 
+def _optional_float(value) -> Optional[float]:
+    """SDK 状态字典里的可选数值：缺键 / None 一律 None，不折叠成 0。
+
+    ⚠ 0 在这些字段里是**合法读数**（全闭、零力矩），所以"没有"必须与 0 区分；
+    采集端靠 None 判"这一帧没有夹爪数据"。
+    """
+    return None if value is None else float(value)
+
+
 def travel_mm_of(cfg) -> float:
     """满行程 mm。与 SDK 的 `CalibrationData.travel_mm`（`models.py:163`）同义，
     但我们从 `cfg` 的**两个限位**自己算 —— 跑起来之后手头只有 `cfg`，
@@ -236,6 +245,20 @@ class GripSnapshot:
     over_torque: bool = False           # 已超限，限力保持中（锁存）
     torque_trips: int = 0               # 本次会话触发次数
     mismatch: str = ""                  # 主从标定不一致告警（§7.3），空 = 无
+    # ── 8 维采集（issue #27）──
+    # ⚠ 与上面的 `openness`/`position_mm` **来源不同**：那两个是从主端帧里
+    #    收到的值（从端视角是主爪的读数）；下面这些是**从爪自己**的编码器
+    #    读数与下发的连续目标。采集端第 8 维用 `meas_open_rad`（observation）
+    #    与 `target_open_rad`（action），两者都以闭合为 0、张开为正。
+    meas_rad: Optional[float] = None        # 从爪实测电机角（rad，含安装零位）
+    meas_open_rad: Optional[float] = None   # 从爪实测开度（rad，闭合=0，张开>0）
+    target_rad: Optional[float] = None      # 本周期下发目标（电机角，rad）
+    target_open_rad: Optional[float] = None # 本周期目标开度（rad，闭合=0）
+    frame_rx_s: Optional[float] = None      # 最新帧的本机单调接收时间（s）
+    frame_seq: int = 0                      # 帧序号（从端=收帧数；主端=发帧数）
+    error_code: int = 0                     # 从爪 error_code：1=使能，0=失能，其它=故障
+    enabled: bool = False                   # error_code == 1
+    meas_age: Optional[float] = None        # 实测状态帧年龄（s）；None = 无帧
     error: str = ""
 
 
@@ -507,6 +530,18 @@ class GripWorker:
             s.matching = bool(st.get("matching")) if master else False
             s.frames_sent = frames if master else 0
             s.frames_received = 0 if master else frames
+            # 8 维采集字段。旧 SDK 没有这些键 ⇒ None/0，采集端据此判"无夹爪"。
+            s.meas_rad = _optional_float(st.get("meas_rad"))
+            s.meas_open_rad = _optional_float(st.get("meas_open_rad"))
+            s.target_rad = _optional_float(st.get("target_rad"))
+            s.target_open_rad = _optional_float(st.get("target_open_rad"))
+            s.frame_rx_s = _optional_float(st.get("frame_rx_s"))
+            s.frame_seq = int(st.get("frame_seq", 0) or 0)
+            s.error_code = int(st.get("error_code", 0) or 0)
+            s.enabled = bool(st.get("enabled", False))
+            meas_age_ms = st.get("meas_age_ms")
+            s.meas_age = (None if meas_age_ms is None
+                          else float(meas_age_ms) / 1000.0)
             s.mismatch = self._mismatch
         if s.stale and not self._prev_stale:
             self._watchdog_trips += 1
