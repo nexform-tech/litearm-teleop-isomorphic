@@ -9,7 +9,7 @@ The teleoperation worker drives the gripper through this SDK. Shipping it in-tre
 | | |
 | --- | --- |
 | Upstream | <https://github.com/nexform-tech/litegrip-python> |
-| Commit | `66b7c1663501bd1d44e2a5d094293af7241fbc05` (tag `v1.3.0`, 2026-11-12) |
+| Commit | `b8e081e7936701981712144c9ac0ff75ce130e03` (2026-12-03) |
 | License | Apache-2.0 — `LICENSE` is that commit's file, copied verbatim |
 
 `litegrip/` holds the modules, the `can/` and `protocols/` subpackages, `py.typed`, and the three JSON data files the code resolves through `dirname(__file__)`: `factory_calibration.json`, `calibration_normal.json`, and `calibration_reverse.json`. The worker loads the factory file explicitly; the other two are upstream's legacy templates and must travel with the code.
@@ -25,7 +25,7 @@ An edit here is a fork of upstream that nothing records, and the next re-vendor 
 ## Tree hash
 
 ```text
-7c1ffaca424d52915c48f401c6bc14d920c534127656a56927d936012609dd42
+0a1575394e5bdf3c540fda7492117e8fd261d9a8c540799f85d2c2ad4a182bfa
 ```
 
 The recipe: take every file under `litegrip/` except this note and `__pycache__`, ordered by its POSIX path relative to `litegrip/`; feed each path, a newline, then the file's bytes into one SHA-256 stream; read the hex digest.
