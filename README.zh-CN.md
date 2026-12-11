@@ -15,8 +15,9 @@ LiteArm 机械臂系列的同构遥操作。人手在零重力模式下拖动主
 主臂链路与夹爪链路都已实现。主臂链路已在真机验证；夹爪链路尚未验证。
 
 离线测试覆盖：线协议编解码、zenoh 点对点链路、纯逻辑安全层，以及固件侧的 `joint_follow`
-（`0x08`）伺服环。夹爪遥操**不由本仓实现**，而是下沉给 `litegrip` SDK
-（`LiteGrip.teleop_start`）；离线测试覆盖的只是那层把 SDK 状态翻成界面的薄 worker。
+（`0x08`）伺服环。夹爪遥操在本仓的中间层 `liteteleop/grip_link/`，它只调用随包 SDK 的
+硬件原语（连接、标定、使能、读状态、发一帧 MIT）；离线测试覆盖这一层以及把它的状态
+翻成界面的薄 worker。
 
 ## 用法
 
@@ -38,8 +39,8 @@ python -m liteteleop --role slave  --cdc /dev/ttyACM1 --gcan can1
 
 夹爪链路用话题 `litearm/v4/{grip_id}/gripper_teleop` 和 32 字节大端帧
 `(openness, position_mm, force_n, timestamp)`，真正驱动从端的是 `openness ∈ [0,1]`。
-帧与环**都不在本仓**：两者都来自 `litegrip` SDK，本仓只是经 `LiteGrip.teleop_start`
-调它。**不传 `--gcan` 就不启用夹爪遥操**，这也是默认状态。
+帧与环都在本仓的 `liteteleop/grip_link/`；随包 SDK 只提供 CAN 与电机原语。
+**不传 `--gcan` 就不启用夹爪遥操**，这也是默认状态。
 
 夹爪遥操的各个字段 —— 对端、端口、夹爪 ID、align、力矩上限 —— 是在**点「启动夹爪遥操」
 那一刻**读的，不是建 worker 时读的。改完端口再启动一次，新端口即生效；会话跑起来之后
@@ -59,7 +60,9 @@ python -m liteteleop --role slave  --cdc /dev/ttyACM1 --gcan can1
 
 夹爪 SDK 已经 **vendored 在 `litegrip/`，随本包发布**，不需要单独安装；来源与
 re-vendor 步骤见 `litegrip/VENDORED.md`。不要另外 `pip install litegrip-python`：
-同一个顶层包名的第二份发行版可能把随包副本盖掉。
+同一个顶层包名的第二份发行版可能把随包副本盖掉。随包提交只提供硬件原语，
+遥操不属于 SDK 契约，所以整目录替换 SDK 不会碰到遥操代码；
+`grip_worker._REQUIRED_SDK_API` 列出中间层需要的原语，`import_grip_sdk()` 缺一个就拒绝启动。
 
 worker 一概加载随包 SDK 的**出厂标定**（`litegrip/factory_calibration.json`），不读
 `$LITEGRIP_CALIB`，也不用别的机器上量出来的标定。
@@ -86,7 +89,7 @@ sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
 | [litearm-ros2](https://github.com/nexform-tech/litearm-ros2) | ROS 2 驱动 |
 | [litearm-ros1](https://github.com/nexform-tech/litearm-ros1) | ROS 1 驱动 |
 | [litearm-python](https://github.com/nexform-tech/litearm-python) | Python SDK；本应用使用私有 vendored 副本 |
-| [litegrip-python](https://github.com/nexform-tech/litegrip-python) | 夹爪 SDK；夹爪遥操的链路与环归它 |
+| [litegrip-python](https://github.com/nexform-tech/litegrip-python) | 夹爪 SDK；硬件原语（不含遥操） |
 | [litearm-docs](https://github.com/nexform-tech/litearm-docs) | 产品文档 |
 
 ## 仓库规范
@@ -141,7 +144,7 @@ sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
 - **不要**在两臂接同一台电脑时把 `--peer` / `--gpeer` 填成局域网地址。默认是回环；写死某个网段的地址只会得到一条收不到帧的链路。
 - **不要**以为 `LiteGrip.close()` 是断开。它是合爪；断链是 `disconnect()`。
 - **不要**在想让夹爪继续夹住时，让 `disable_on_disconnect` 留在默认值。它默认 `True`，所以 `disconnect()` 会先失能，把正夹着的东西松掉。要显式传 `False`。
-- **不要**把"拒掉未标定夹爪"这件事交给 SDK。`teleop_start` 确实会查，但那是在调用方**已经使能**之后。要先查 —— `grip_worker.check_ready()` —— 未标定的夹爪绝不上电。
+- **不要**把"拒掉未标定夹爪"这件事交给遥操层。`GripLink.teleop_start` 确实会查，但那是在调用方**已经使能**之后。要先查 —— `grip_worker.check_ready()` —— 未标定的夹爪绝不上电。
 - **不要**把无会话的 `teleop_status()` 当成一份快照。它只返回 `{"active": False, "mode": None}`；`topic`、`openness`、`frames` 这些状态键只有会话在跑时才有。拿它覆盖上一帧读数会把界面清零。
 
 ### 读代码

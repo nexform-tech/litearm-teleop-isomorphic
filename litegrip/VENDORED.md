@@ -9,12 +9,18 @@ The teleoperation worker drives the gripper through this SDK. Shipping it in-tre
 | | |
 | --- | --- |
 | Upstream | <https://github.com/nexform-tech/litegrip-python> |
-| Commit | `66b7c1663501bd1d44e2a5d094293af7241fbc05` (tag `v1.3.0`, 2026-11-12) |
+| Commit | `e206ea6870b830a6c2e17d3eb7352ecf4b91544a` (branch `test/device-validation-20261125`, 2026-12-04) |
 | License | Apache-2.0 — `LICENSE` is that commit's file, copied verbatim |
 
-`litegrip/` holds the modules, the `can/` and `protocols/` subpackages, `py.typed`, and the three JSON data files the code resolves through `dirname(__file__)`: `factory_calibration.json`, `calibration_normal.json`, and `calibration_reverse.json`. The worker loads the factory file explicitly; the other two are upstream's legacy templates and must travel with the code.
+`litegrip/` holds the modules, the `can/` subpackage, `py.typed`, and the three JSON data files the code resolves through `dirname(__file__)`: `factory_calibration.json`, `calibration_normal.json`, and `calibration_reverse.json`. The worker loads the factory file explicitly; the other two are upstream's templates and must travel with the code.
 
 Upstream's `tests/`, `.github/`, `.releaserc.json`, `AGENTS.md`, `README*`, `examples/`, `pyproject.toml`, and `__pycache__/` are deliberately not copied.
+
+## This SDK has no teleoperation
+
+The `test/device-validation-20261125` line deleted the teleop stack (`teleop.py`, `zenoh_link.py`, `trajectory.py`) in upstream commit `4a28a4f`. `e206ea6` restored only the non-teleop 1.x API surface. Do not expect `LiteGrip.teleop_start` here, and do not add teleop back: it would be a fork of upstream.
+
+The teleoperation engine lives in `liteteleop/grip_link/`. It was copied verbatim from litegrip-python v1.3.1 (`b1d2cfe`) and is driven through the hardware primitives this SDK does expose: `connect`, `load_calibration`, `enable`, `get_state`, `disconnect`, and `_send_mit_frame` (the same primitive `follow_gripper_distance` wraps). That split is what lets the SDK be replaced wholesale without touching the teleop code.
 
 ## Do not edit these files
 
@@ -25,7 +31,7 @@ An edit here is a fork of upstream that nothing records, and the next re-vendor 
 ## Tree hash
 
 ```text
-7c1ffaca424d52915c48f401c6bc14d920c534127656a56927d936012609dd42
+385fa02399e601938d2b9d8cd8a957f0e4092691d6ff3cd8f4e444fb6aac96ec
 ```
 
 The recipe: take every file under `litegrip/` except this note and `__pycache__`, ordered by its POSIX path relative to `litegrip/`; feed each path, a newline, then the file's bytes into one SHA-256 stream; read the hex digest.
@@ -51,6 +57,7 @@ Run from this repository's root. Replace `NEW_SHA` with the upstream commit you 
 ```bash
 git -C ../litegrip-python fetch origin
 git -C ../litegrip-python rev-parse origin/main          # the commit to record above
+rm -rf litegrip
 git -C ../litegrip-python archive --format=tar NEW_SHA src/litegrip \
     | tar -x -C . --strip-components=1
 git -C ../litegrip-python show NEW_SHA:LICENSE > litegrip/LICENSE
@@ -67,7 +74,8 @@ Then, in one commit:
 1. Update the commit and date in the table above.
 2. Recompute the tree hash with the recipe above and replace the value.
 3. Run the suite. `tests/test_vendored_sdk.py` checks the tree hash and that a clean interpreter imports this copy.
-4. Read `git -C ../litegrip-python log --oneline OLD_SHA..NEW_SHA` before trusting the diff. A behaviour change that the worker does not test for will not announce itself.
+4. Check the SDK still exposes everything in `grip_worker._REQUIRED_SDK_API`. A missing primitive fails at startup with `GripSdkUnavailable`; it is the contract between this repository and the SDK.
+5. Read `git -C ../litegrip-python log --oneline OLD_SHA..NEW_SHA` before trusting the diff. A behaviour change that the worker does not test for will not announce itself.
 
 ## Known divergence: the reported version
 
