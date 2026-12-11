@@ -1,5 +1,7 @@
 """Pure point-to-point zenoh link for gripper teleoperation.
 
+Verbatim copy of litegrip-python v1.3.1 (``b1d2cfe``) ``src/litegrip/zenoh_link.py``.
+
 This is a port of ``litearm-teleop-isomorphic/liteteleop/link.py`` — the transport
 structure the arm teleoperation runs on in the field today.  It is not a new
 design; the function names, the config keys and the endpoint roles are kept
@@ -21,11 +23,11 @@ Two rules worth losing a session over:
   (``litearm/v4/{id}/gripper_teleop``).  The frame *format* is byte-identical to
   that stack, so the two interoperate — deliberately.  Sharing a topic across
   divergent formats would decode silently wrong, which is why the format is
-  pinned in :mod:`litegrip.teleop`.
+  pinned in :mod:`liteteleop.grip_link.teleop`.
 
 The reverse channels (``litearm/v4/{id}/gripper_ready`` and
 ``litearm/v4/{id}/gripper_feedback``, see
-:func:`~litegrip.teleop.ready_topic` / :func:`~litegrip.teleop.feedback_topic`)
+:func:`~liteteleop.grip_link.teleop.ready_topic` / :func:`~liteteleop.grip_link.teleop.feedback_topic`)
 are local extensions: extra keys on the same session, in the reverse direction,
 and **not** part of the litearm link — a litearm peer simply never declares them.
 Each is only wired when its key is passed, so an endpoint built without one is
@@ -47,7 +49,7 @@ import zenoh
 from .teleop import (DEFAULT_GRIP_PORT, TeleopError, TeleopSubscription,
                      TeleopTransport)
 
-log = logging.getLogger("litegrip.zenoh")
+log = logging.getLogger("liteteleop.grip.link.zenoh")
 
 __all__ = ["DEFAULT_GRIP_PORT", "Listener", "Connector", "LatestSlot",
            "ZenohTeleopTransport"]

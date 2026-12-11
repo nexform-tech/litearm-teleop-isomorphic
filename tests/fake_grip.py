@@ -8,9 +8,9 @@
 ⚠⚠ 本替身**故意没有 `disable()` 方法** —— 任何"顺手失能"的代码路径会当场
 `AttributeError`，这本身就是一道结构性护栏（spec §8 rule 4）。
 
-⚠⚠ 遥操不再是本仓实现（已下沉到 litegrip SDK）⇒ 本替身**只**提供
-`teleop_start/teleop_stop/teleop_status` 三个方法，模拟 SDK 的状态字典。
-判据与 SDK `teleop.py` 的 `status()` 同键名。`teleop_status_extra` 供用例注入
+⚠⚠ 遥操引擎在本仓中间层 `liteteleop/grip_link/` ⇒ 本替身模拟的是 worker 依赖的
+**完整夹爪接口**，包括 `teleop_start/teleop_stop/teleop_status` 与状态字典。
+判据与 `grip_link/teleop.py` 的 `status()` 同键名。`teleop_status_extra` 供用例注入
 `stale`/`fault`/`rejected`/`openness`/… 各个字段。
 
 ⚠⚠ `disconnects` 记录的是**每次 `disconnect()` 调用**。要断言
@@ -163,7 +163,7 @@ class FakeGrip:
         self.disconnects += 1
         self.connected = False
 
-    # ── 遥操（SDK 的 `teleop_start/teleop_stop/teleop_status` 鸭子类型）──
+    # ── 遥操（中间层 `GripLink` 的 `teleop_start/teleop_stop/teleop_status` 鸭子类型）──
     def teleop_start(self, mode, **kw):
         """真 SDK 会在这里起一条后台环；本替身只翻个标志。
 

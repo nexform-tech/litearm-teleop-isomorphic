@@ -1,9 +1,9 @@
 """`GripWorker` —— 构造护栏 / 前置 / 收尾 / **SDK 状态 → 界面快照** 的映射。
 
-⚠⚠ 遥操本身（协议、环、watchdog、对齐、交接、非有限值拒收）已**下沉到 litegrip
-SDK**（`LiteGrip.teleop_start/teleop_stop/teleop_status`）⇒ 本文件**只**测这层包装：
-它把 SDK 的状态字典翻成界面要的 `GripSnapshot`。那些语义的用例在
-`litegrip-python/tests/test_teleop.py`（本仓不再重复，也不再维护第二份实现）。
+⚠⚠ 遥操本身（协议、环、watchdog、对齐、交接、非有限值拒收）在中间层
+`liteteleop/grip_link/`，所以本文件**只**测 worker 这层包装：它把状态字典翻成
+界面要的 `GripSnapshot`。遥操引擎的用例在 `tests/test_grip_link.py`；
+`grip_link/teleop.py` 逐字取自 litegrip-python v1.3.1，语义不在这里重测。
 
 ⚠⚠ 夹爪硬件一律走 `FakeGrip` 替身。只有 SDK 落点/API 判据会 `import litegrip`；
 它 vendored 在本仓（`litegrip/`），CI 不需要额外安装。
@@ -129,8 +129,8 @@ def test_check_ready_rejects_zero_rad_to_mm():
 def test_worker_refuses_before_enabling():
     """⚠ 断言 `enable()` **一次都没被调用** —— 未标定的夹爪不该先上一次电再被拒。
 
-    这正是本仓**留着** `check_ready` 的唯一理由：SDK 的检查发生在 `teleop_start`
-    里，而那时调用方已经 `enable()` 过了（`enable` 后 `teleop_start` 才拒）。
+    这正是本仓**留着** `check_ready` 的唯一理由：中间层的检查发生在
+    `GripLink.teleop_start` 里，而那时调用方已经 `enable()` 过了。
     我们要的是**先拒、后使能**。
     """
     g = FakeGrip(calibrated=False)
@@ -146,13 +146,12 @@ def test_worker_refuses_before_enabling():
 def test_factory_keeps_motor_enabled_on_disconnect(monkeypatch):
     """⚠⚠ `_default_gripper_factory` 必须显式传 `disable_on_disconnect=False`。
 
-    `LiteGrip.__init__` 的默认值是 **True**（`gripper.py:225`）—— 不传的话
-    `disconnect()` 会走 `self._can.disconnect(disable=True)` → `self.disable()`
-    （`protocols/can_bus.py`）⇒ **掉力、松开**，让收尾那帧持位帧白做。
+    SDK `LiteGrip.__init__` 的默认值是 **True** —— 不传的话 `disconnect()`
+    会把电机失能 ⇒ **掉力、松开**，让收尾那帧持位帧白做。
     **删掉这个 kwarg 时本用例必红。**
 
-    ⚠ 断言打在**构造参数**上：本设计里 worker 是直接 `g.disconnect()` 的，
-    行为在**构造时**就已决定。
+    ⚠ 断言打在**构造参数**上：行为在**构造时**就已决定。中间层
+    `GripLink` 原样把 kwarg 交给 SDK。
     """
     seen = {}
 
@@ -160,9 +159,8 @@ def test_factory_keeps_motor_enabled_on_disconnect(monkeypatch):
         def __init__(self, **kw):
             seen.update(kw)
 
-    mod = types.ModuleType("litegrip")
-    mod.LiteGrip = _Recorder
-    monkeypatch.setitem(sys.modules, "litegrip", mod)
+    import liteteleop.grip_link as link
+    monkeypatch.setattr(link, "GripLink", _Recorder)
     gw._default_gripper_factory("can0")
     assert seen.get("channel") == "can0"
     assert seen.get("disable_on_disconnect") is False
@@ -190,7 +188,7 @@ def test_teardown_stops_session_and_disconnects():
 
 # ════════════════════ SDK：随包 vendored + 出厂标定 ════════════════════
 
-def _fake_sdk(root: Path, *, teleop=True, factory=True):
+def _fake_sdk(root: Path, *, primitives=True, factory=True):
     """造一个最小的 `litegrip` 模块（落在 root/litegrip），喂落点判据。"""
     pkg = root / "litegrip"
     pkg.mkdir(parents=True)
@@ -205,8 +203,9 @@ def _fake_sdk(root: Path, *, teleop=True, factory=True):
     class LiteGrip:
         pass
 
-    if teleop:
-        LiteGrip.teleop_start = lambda self, *a, **k: None
+    if primitives:
+        for name in gw._REQUIRED_SDK_API:
+            setattr(LiteGrip, name, lambda self, *a, **k: None)
     mod.LiteGrip = LiteGrip
     return mod
 
@@ -230,11 +229,11 @@ def test_import_grip_sdk_rejects_a_shadowing_package(monkeypatch, tmp_path):
 
 def test_import_grip_sdk_rejects_an_incomplete_vendored_copy(
         monkeypatch, tmp_path):
-    """落点对，但缺 `LiteGrip.teleop_start` ⇒ 不是本仓用的那份 SDK。"""
+    """落点对，但缺中间层依赖的硬件原语 ⇒ 不是本仓用的那份 SDK。"""
     monkeypatch.setattr(gw, "VENDORED_SDK_DIR", tmp_path.resolve())
     monkeypatch.setitem(sys.modules, "litegrip",
-                        _fake_sdk(tmp_path, teleop=False))
-    with pytest.raises(gw.GripSdkUnavailable, match="teleop_start"):
+                        _fake_sdk(tmp_path, primitives=False))
+    with pytest.raises(gw.GripSdkUnavailable, match="硬件原语"):
         gw.import_grip_sdk()
 
 

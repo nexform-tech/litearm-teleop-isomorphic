@@ -4,16 +4,17 @@
 独立 zenoh session、独立端口、独立生命周期、零共享状态。两者之间**没有任何直接引用**。
 界面把两者放在一起显示，仅此而已。
 
-遥操本身**不再由本仓实现**：协议、环、watchdog、对齐、交接全部下沉到 litegrip SDK 的
-`LiteGrip.teleop_start/teleop_stop/teleop_status`（`litegrip/src/litegrip/teleop.py`）。
-本类只做三件事：
+遥操协议、环、watchdog、对齐、交接在本仓的中间层 `liteteleop/grip_link/`，它只依赖
+`litegrip` 的硬件原语（连接 / 标定 / 使能 / 读状态 / 发一帧 MIT）；夹爪 SDK 可以整目录
+替换而不必改一个字节。本类只做三件事：
 
-  1. 按需把 SDK 拉起来（连接 → 标定 → 使能 → `teleop_start`），并**独占**它；
+  1. 按需把夹爪拉起来（连接 → 标定 → 使能 → `teleop_start`），并**独占**它；
   2. 以 `poll_s` 的周期把 `teleop_status()` 翻成界面要的 `GripSnapshot`；
   3. 收尾**绝不失能**（spec §8 rule 4/6）：`teleop_stop()` 让夹爪保持当前位置，
      `disconnect()` 也带 `disable_on_disconnect=False`。
 
-⚠ 线上帧格式由 SDK 负责，与本仓再无副本 —— 本仓的 `grip_wire.py` 已删除。
+⚠ 线上帧格式由中间层负责（逐字取自 litegrip-python v1.3.1，见
+`liteteleop/grip_link/__init__.py`），与本仓再无第二份实现。
 """
 from __future__ import annotations
 
@@ -120,8 +121,16 @@ class GripSdkUnavailable(RuntimeError):
     """随包的 `litegrip` 导入失败，或者被另一份同名包抢先了。"""
 
 
+#: 中间层驱动夹爪所需的 SDK 硬件原语。SDK 的遥操 API 不在其中 —— 遥操引擎在
+#: `liteteleop/grip_link/`，所以夹爪 SDK 可以整目录替换（例如换成删掉遥操的
+#: `test/device-validation-*` 分支）而不需要改 SDK。
+_REQUIRED_SDK_API = ("connect", "load_calibration", "config", "enable",
+                     "get_state", "is_connected", "is_enabled",
+                     "last_send_error", "disconnect", "_send_mit_frame")
+
+
 def import_grip_sdk() -> str:
-    """导入**随本包发布**的 `litegrip`，核对落点与 API，返回模块路径（供日志）。
+    """导入**随本包发布**的 `litegrip`，核对落点与硬件原语，返回模块路径（供日志）。
 
     ⚠⚠ SDK 以 vendoring 的方式随包发布（`litegrip/`，来源见
     `litegrip/VENDORED.md`）。**不要**再单独 `pip install litegrip-python`，
@@ -143,9 +152,13 @@ def import_grip_sdk() -> str:
         raise GripSdkUnavailable(
             f"litegrip 导入自 {module}，不是随包的 {VENDORED_SDK_DIR} —— "
             "另一份同名包抢先了；不要 pip install litegrip-python")
-    if not hasattr(getattr(litegrip, "LiteGrip", None), "teleop_start"):
+    sdk_cls = getattr(litegrip, "LiteGrip", None)
+    missing = [name for name in _REQUIRED_SDK_API
+               if not hasattr(sdk_cls, name)]
+    if missing:
         raise GripSdkUnavailable(
-            f"{module} 不是本仓随包的 litegrip-python：LiteGrip 没有 teleop_start")
+            f"{module} 不是本仓随包的 litegrip-python：LiteGrip 缺少中间层依赖的"
+            f"硬件原语 {', '.join(missing)}")
     factory = module.parent / "factory_calibration.json"
     if not factory.is_file():
         raise GripSdkUnavailable(
@@ -178,10 +191,10 @@ def travel_mm_of(cfg) -> float:
 def check_ready(cfg) -> None:
     """spec §8.1 的三条前置。⚠ **必须在 `enable()` 之前调。**
 
-    ⚠ 判据与 SDK 的 `teleop.check_ready` 同义（SDK 也会在 `teleop_start` 里查一遍），
-    这里**再留一份**是因为**顺序**：SDK 的检查发生在 `teleop_start` 里，而那时
-    调用方已经 `enable()` 过了。未标定的夹爪先用占位默认值
-    （`pos_closed_rad=1.14` / `pos_open_rad=0.0`，`models.py:90-91`）被使能、
+    ⚠ 判据与 `grip_link.teleop.check_ready` 同义（中间层也会在 `teleop_start` 里查
+    一遍），这里**再留一份**是因为**顺序**：中间层的检查发生在 `teleop_start` 里，
+    而那时调用方已经 `enable()` 过了。未标定的夹爪先用占位默认值
+    （`pos_closed_rad=1.14` / `pos_open_rad=0.0`，见 SDK 的 `GripperConfig`）被使能、
     再被拒 —— 我们要的是**先拒、后使能**。
 
     ⚠ 零行程判据写在 **rad 空间**（`<= 1e-6`），与 SDK 同款 ——
@@ -198,13 +211,17 @@ def check_ready(cfg) -> None:
 
 
 def _default_gripper_factory(channel: str):
-    """默认夹爪工厂。⚠ `disable_on_disconnect=False` **不能省**（spec §8 rule 6）。
+    """默认夹爪工厂：中间层 `GripLink`，不是 SDK 的 `LiteGrip`。
 
-    另注 SDK 的一个怪癖（`gripper.py:209-212`）：`channel` 只有在**与默认值不同**
-    或 `config is None` 时才生效。我们这里不传 `config` ⇒ `channel` 生效。
+    ⚠ `disable_on_disconnect=False` **不能省**（spec §8 rule 6）：断开 CAN 时
+    必须让电机保持使能、继续夹住。
+
+    ⚠ 遥操引擎在 `liteteleop/grip_link/`，SDK 只提供硬件原语。夹爪 SDK 因此
+    可以整目录替换（`litegrip/VENDORED.md`），不影响本仓的遥操实现。
     """
-    import litegrip                          # noqa: PLC0415
-    return litegrip.LiteGrip(channel=channel, disable_on_disconnect=False)
+    from .grip_link import GripLink          # noqa: PLC0415
+
+    return GripLink(channel=channel, disable_on_disconnect=False)
 
 
 # ────────────────────────────── 快照 ──────────────────────────────

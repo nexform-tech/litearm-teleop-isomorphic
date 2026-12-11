@@ -1,5 +1,11 @@
 """Leader/follower gripper teleoperation — single-DOF position mirroring.
 
+This module is a verbatim copy of litegrip-python v1.3.1 (``b1d2cfe``)
+``src/litegrip/teleop.py``, with only one import rewritten:
+``from litegrip.exceptions import LiteGripError``. It lives here so the vendored
+gripper SDK can stay a hardware-primitive library and be replaced wholesale.
+Do not add CAN, calibration or motor-protocol code here.
+
 Ported from ``litearm_device.gripper_teleop`` (the implementation that drove the
 same feature inside the litearm server stack), minus the parts that only made
 sense there.  The algorithm is unchanged; what is new is that the transport is
@@ -77,10 +83,10 @@ Safety notes
   other.  ``require_ready=False`` disables the gate; ``ready_timeout_s=0`` waits
   indefinitely.  See :meth:`GripperTeleop._master_loop`.
 * Teleoperation is exclusive: stop any motion you started elsewhere before
-  calling :meth:`~litegrip.LiteGrip.teleop_start`.
+  calling :meth:`~liteteleop.grip_link.GripLink.teleop_start`.
 * :class:`UdpTeleopTransport` is plain, unauthenticated UDP.  Use it only on a
   trusted network.  For real deployments use the point-to-point zenoh link in
-  :mod:`litegrip.zenoh_link` (``pip install litegrip-python[zenoh]``), which is what the
+  :mod:`liteteleop.grip_link.zenoh_link` (``pip install litegrip-python[zenoh]``), which is what the
   field-validated litearm teleoperation runs on.
 """
 
@@ -95,9 +101,9 @@ import time
 from collections import deque
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 
-from .exceptions import LiteGripError
+from litegrip.exceptions import LiteGripError
 
-log = logging.getLogger("litegrip.teleop")
+log = logging.getLogger("liteteleop.grip.link.teleop")
 
 # ── Frame codec ───────────────────────────────────────────────────────────
 
@@ -391,7 +397,7 @@ class TeleopTransport:
     Implement this to carry teleop frames over anything (a different network
     stack, an in-process bus, ...).  Three implementations ship with the SDK:
     :class:`UdpTeleopTransport`, :class:`InProcTeleopTransport`, and — for real
-    deployments — the point-to-point zenoh link in :mod:`litegrip.zenoh_link`.
+    deployments — the point-to-point zenoh link in :mod:`liteteleop.grip_link.zenoh_link`.
     """
 
     def pub(self, topic: str, payload: bytes) -> None:

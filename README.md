@@ -19,10 +19,10 @@ validated on hardware; the gripper path has not.
 
 Implemented and covered by the offline suite: the wire protocol codec, the zenoh
 point-to-point link, the pure-logic safety layer, and the firmware `joint_follow`
-(`0x08`) servo loop. Gripper teleoperation is **not** implemented here. This
-repository delegates it to the `litegrip` SDK
-(`LiteGrip.teleop_start`); the offline suite covers the thin worker that maps
-that status into the UI.
+(`0x08`) servo loop. Gripper teleoperation lives in this repository's middle
+layer, `liteteleop/grip_link/`, which drives the vendored SDK's hardware
+primitives (connect, calibrate, enable, read state, send one MIT frame). The
+offline suite covers that layer and the worker that maps its status into the UI.
 
 ## Usage
 
@@ -47,10 +47,10 @@ the subnet changes.
 
 The gripper link uses the topic `litearm/v4/{grip_id}/gripper_teleop` and the
 32-byte big-endian frame `(openness, position_mm, force_n, timestamp)`, where
-`openness ∈ [0,1]` drives the follower. Neither the frame nor the loop lives
-here: both come from the `litegrip` SDK, which this repository calls through
-`LiteGrip.teleop_start`. Omit `--gcan` to leave gripper teleoperation off; that
-is the default.
+`openness ∈ [0,1]` drives the follower. The frame and the loop live in
+`liteteleop/grip_link/`; the vendored SDK supplies only the CAN and motor
+primitives. Omit `--gcan` to leave gripper teleoperation off; that is the
+default.
 
 The gripper teleoperation fields — peer, port, grip ID, align, and torque limit
 — are read when you start gripper teleoperation, not when the worker is built.
@@ -77,6 +77,10 @@ The gripper SDK is vendored in `litegrip/` and ships with this package; there is
 no separate install step. Provenance and the re-vendor procedure are in
 `litegrip/VENDORED.md`. Do not `pip install litegrip-python` alongside it: a
 second distribution of the same top-level package can shadow the vendored copy.
+The vendored commit exposes hardware primitives only; teleoperation is not part
+of the SDK contract, so the SDK can be replaced without touching the teleop
+code. `grip_worker._REQUIRED_SDK_API` lists the primitives the middle layer
+needs, and `import_grip_sdk()` refuses a copy that lacks any of them.
 
 The worker always loads the factory calibration bundled with that SDK
 (`litegrip/factory_calibration.json`). It does not read `$LITEGRIP_CALIB` and
@@ -105,7 +109,7 @@ sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
 | [litearm-ros2](https://github.com/nexform-tech/litearm-ros2) | ROS 2 driver |
 | [litearm-ros1](https://github.com/nexform-tech/litearm-ros1) | ROS 1 driver |
 | [litearm-python](https://github.com/nexform-tech/litearm-python) | Python SDK; this app uses a private vendored copy |
-| [litegrip-python](https://github.com/nexform-tech/litegrip-python) | Gripper SDK; owns the gripper teleop link and loop |
+| [litegrip-python](https://github.com/nexform-tech/litegrip-python) | Gripper SDK; hardware primitives (no teleop) |
 | [litearm-docs](https://github.com/nexform-tech/litearm-docs) | Product documentation |
 
 ## Repository standards
@@ -165,7 +169,7 @@ condensed from are not published.
 - Do not expect `LiteGrip.close()` to disconnect. It closes the jaws; `disconnect()` drops the link.
 - Do not leave `disable_on_disconnect` at its default when you want the gripper to keep holding. It defaults to `True`, so `disconnect()` disables the motors first.
 - That drops whatever is being gripped. Pass `False` explicitly.
-- Do not let the SDK refuse an uncalibrated gripper. `teleop_start` checks, but only after the caller enabled the motors. Check first, in `grip_worker.check_ready()`.
+- Do not let the teleop layer refuse an uncalibrated gripper. `GripLink.teleop_start` checks, but only after the caller enabled the motors. Check first, in `grip_worker.check_ready()`.
 - Do not read a sessionless `teleop_status()` as a snapshot. It returns only `{"active": False, "mode": None}` — no `topic`/`frames` yet. Overwriting the readout with it zeroes the UI.
 
 ### Reading the codebase
