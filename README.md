@@ -173,8 +173,3 @@ condensed from are not published.
 - Do not cite firmware or SDK facts by line number. They drift: `clampf` moved between 716 and 722, and `watchdog_kick` between 725 and 733.
 - Conditional-compilation tables also invite reading the wrong one. Cite by symbol.
 - Cite by symbol instead.
-
-## License
-
-Copyright © 2026 NEXFORM ROBOTICS. Licensed under the
-[Apache License 2.0](LICENSE).

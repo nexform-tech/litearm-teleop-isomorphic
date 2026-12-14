@@ -148,7 +148,3 @@ sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
 
 - **不要**按行号引用固件或 SDK 的事实，行号会漂：`clampf` 在 716 和 722 之间移动过，`watchdog_kick` 在 725 和 733 之间。
 - 条件编译表也容易让人读错表。应当按**符号**引用。
-
-## 许可证
-
-Copyright © 2026 NEXFORM ROBOTICS。以 [Apache License 2.0](LICENSE) 授权。
