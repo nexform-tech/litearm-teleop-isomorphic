@@ -64,8 +64,11 @@ re-vendor 步骤见 `litegrip/VENDORED.md`。不要另外 `pip install litegrip-
 遥操不属于 SDK 契约，所以整目录替换 SDK 不会碰到遥操代码；
 `grip_worker._REQUIRED_SDK_API` 列出中间层需要的原语，`import_grip_sdk()` 缺一个就拒绝启动。
 
-worker 一概加载随包 SDK 的**出厂标定**（`litegrip/factory_calibration.json`），不读
-`$LITEGRIP_CALIB`，也不用别的机器上量出来的标定。
+worker 按这个顺序加载标定：`$LITEGRIP_CALIB`（设了就用它）→ 现场标定
+`~/.litegrip/<channel>_calibration.json` → 随包 SDK 的**出厂标定**
+（`litegrip/factory_calibration.json`）。出厂文件是参考机的几何；实际夹爪上量出来的
+现场标定才是该用的那份。现场标定按 CAN 通道名存，重新插拔适配器后要确认它属于
+这条总线上的夹爪，拿不准就把 `$LITEGRIP_CALIB` 指到明确的文件。
 
 先把 CAN 总线拉起来。夹爪需要自己的总线（`can0` 或 `can1`），不是臂的 CDC 口：
 
@@ -140,7 +143,7 @@ sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
 - **不要**在本应用旁边再 `pip install litegrip-python`。SDK 已经 vendored 在 `litegrip/`；同名发行版或 `sys.path` 里的一项都可能把随包副本盖掉，决定这次加载的是哪份标定。
 - **不要**用往 `sys.path` 塞目录来代替随包副本。应当走 `grip_worker.import_grip_sdk()`：它导入随包副本，并拒绝来自 `litegrip/` 之外的 `litegrip`。
 - **不要**直接改 `litegrip/` 下的文件。要改就 re-vendor（`litegrip/VENDORED.md`）；树哈希测试会在就地修改时变红。
-- **不要**在本应用里用无参 `load_calibration()` 加载夹爪标定。无参形式会读 `$LITEGRIP_CALIB` 并按 `channel` 过滤；要显式传随包 SDK 的 `factory_calibration.json`（`grip_worker.factory_calibration_path()`）。
+- **不要**在本应用里用无参 `load_calibration()` 加载夹爪标定。无参形式按 `channel` 过滤，`channel` 字段写了别的总线的文件会被跳过；要显式传 `grip_worker.calibration_path_for(channel)`。
 - **不要**在两臂接同一台电脑时把 `--peer` / `--gpeer` 填成局域网地址。默认是回环；写死某个网段的地址只会得到一条收不到帧的链路。
 - **不要**以为 `LiteGrip.close()` 是断开。它是合爪；断链是 `disconnect()`。
 - **不要**在想让夹爪继续夹住时，让 `disable_on_disconnect` 留在默认值。它默认 `True`，所以 `disconnect()` 会先失能，把正夹着的东西松掉。要显式传 `False`。

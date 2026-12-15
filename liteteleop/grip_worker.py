@@ -10,8 +10,11 @@
 
   1. 按需把夹爪拉起来（连接 → 标定 → 使能 → `teleop_start`），并**独占**它；
   2. 以 `poll_s` 的周期把 `teleop_status()` 翻成界面要的 `GripSnapshot`；
-  3. 收尾**绝不失能**（spec §8 rule 4/6）：`teleop_stop()` 让夹爪保持当前位置，
-     `disconnect()` 也带 `disable_on_disconnect=False`。
+  3. 收尾**绝不失能**（spec §8 rule 4/6）：`teleop_stop()` 让夹爪保持当前位置；
+     只要 worker 还活着，`_poll_loop` 会持续喂 0xCC 保活帧，电机的通信丢失
+     看门狗不会把夹爪放软。进程退出后没人再发帧，是否掉力由电机自己的
+     `TIMEOUT` 决定（出厂的 DM4310 约 400 ms）：要么在退出前显式失能，
+     要么接受它会松开。
 
 ⚠ 线上帧格式由中间层负责（逐字取自 litegrip-python v1.3.1，见
 `liteteleop/grip_link/__init__.py`），与本仓再无第二份实现。
@@ -19,11 +22,14 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
+from .grip_link.teleop import (DEFAULT_ALIGN_SPEED_MM_S, DEFAULT_DQ_MAX,
+                               DEFAULT_LEAD_CAP_MM, DEFAULT_READY_TIMEOUT_S)
 from .settings import DEFAULT_PEER
 
 log = logging.getLogger("liteteleop.grip")
@@ -32,7 +38,8 @@ __all__ = ["ROLE_MASTER", "ROLE_SLAVE", "GRIP_RATE_HZ", "GRIP_WATCHDOG_MS",
            "POLL_S", "DEFAULT_PEER", "TORQUE_LIMIT_NM",
            "VENDORED_SDK_DIR", "GripTeleopParams", "GripNotReady",
            "GripSdkUnavailable", "GripSnapshot", "GripWorker", "import_grip_sdk",
-           "factory_calibration_path", "check_ready", "travel_mm_of"]
+           "factory_calibration_path", "calibration_path_for", "check_ready",
+           "travel_mm_of"]
 
 ROLE_MASTER = "master"
 ROLE_SLAVE = "slave"
@@ -88,6 +95,20 @@ class GripTeleopParams:
     gport: int = 17448
     align: bool = True
     torque_limit_nm: float = TORQUE_LIMIT_NM
+    #: [遥操对齐块] 第一帧对齐的速度（mm/s）。从端两侧开口差大时，默认 50 mm/s
+    #: 约等于「1 秒走完 47 mm」；夹着东西时先把这里降到 5–10 mm/s 再启动。
+    align_speed_mm_s: float = DEFAULT_ALIGN_SPEED_MM_S
+    #: [遥操对齐块] 对齐时每帧允许的指令领先量（mm），它同时是 kp×领先 的力矩上限。
+    lead_cap_mm: float = DEFAULT_LEAD_CAP_MM
+    #: 主端在收到从端 ready 前是否保持刚度。`False` = 第一拍就交回零重力，
+    #: 适合台架/裸电机；从端永远不 ready 时主端最多等 `ready_timeout_s`。
+    require_ready: bool = True
+    #: 主端等待 ready 的超时（s）；`0` = 无限等。
+    ready_timeout_s: float = DEFAULT_READY_TIMEOUT_S
+    #: 从端速度前馈的上限（rad/s）。裸电机或轻负载把这里调小，跟随会更软。
+    dq_max: float = DEFAULT_DQ_MAX
+    #: 从端把夹持力回传到主端（触觉反馈）。SDK/链路支持时才生效。
+    force_feedback: bool = False
 
     def __post_init__(self) -> None:
         if self.role not in (ROLE_MASTER, ROLE_SLAVE):
@@ -98,6 +119,18 @@ class GripTeleopParams:
             raise ValueError(
                 f"torque_limit_nm 必须 >= 0（0 = 关闭保护），"
                 f"收到 {self.torque_limit_nm!r}")
+        if not float(self.align_speed_mm_s) > 0.0:
+            raise ValueError(
+                f"align_speed_mm_s 必须 > 0，收到 {self.align_speed_mm_s!r}")
+        if not float(self.lead_cap_mm) > 0.0:
+            raise ValueError(
+                f"lead_cap_mm 必须 > 0，收到 {self.lead_cap_mm!r}")
+        if float(self.ready_timeout_s) < 0.0:
+            raise ValueError(
+                f"ready_timeout_s 必须 >= 0（0 = 无限等），"
+                f"收到 {self.ready_timeout_s!r}")
+        if not float(self.dq_max) > 0.0:
+            raise ValueError(f"dq_max 必须 > 0，收到 {self.dq_max!r}")
 
     @property
     def topic(self) -> str:
@@ -172,10 +205,29 @@ def factory_calibration_path() -> str:
     ⚠⚠ 为什么显式给 `path=`，而不是只调 `load_calibration()`：
     无参形式会先读 `$LITEGRIP_CALIB` —— 那可能是这台机器上的另一份文件；
     而且它会按 `channel` 过滤（出厂文件写的是 `can0`，`can1` 的夹爪会被跳过）。
-    本仓的规矩是**一概用 SDK 里的出厂标定**：显式路径既不读环境变量，
-    也不做 channel 过滤（SDK 只在 channel 不一致时告警，仍然加载）。
+    ⚠ 它是**最后的回退**，不是生产路径的唯一来源 —— 见 `calibration_path_for()`。
     """
     return str(Path(import_grip_sdk()).parent / "factory_calibration.json")
+
+
+def calibration_path_for(channel: str) -> str:
+    """生产路径这次启动要加载的标定文件。
+
+    顺序：`$LITEGRIP_CALIB` → 现场标定 `~/.litegrip/<channel>_calibration.json`
+    → 随包出厂标定。
+
+    ⚠ 现场标定是按 **CAN 通道名** 存的，而通道号会随 USB 适配器插拔顺序变：
+    同一台电脑上两台夹爪时，确认这份文件属于你即将驱动的那台；拿不准就把
+    `LITEGRIP_CALIB` 指到一个明确的文件。出厂标定是参考机的几何
+    （约 73.5 mm/rad），不是本机实测值；有现场标定就不要再退回它。
+    """
+    override = os.environ.get("LITEGRIP_CALIB")
+    if override:
+        return override
+    site = Path.home() / ".litegrip" / f"{channel}_calibration.json"
+    if site.is_file():
+        return str(site)
+    return factory_calibration_path()
 
 
 # ────────────────────────────── 前置 / 换算 ──────────────────────────────
@@ -233,6 +285,9 @@ class GripSnapshot:
     connected: bool = False
     role: str = ""
     topic: str = ""
+    #: 本次启动加载的标定文件路径（`""` = 还没加载）。现场标定与出厂标定
+    #: 的几何不同，界面必须能告诉用户“现在用的是哪一份”。
+    calibration: str = ""
     openness: float = 0.0
     position_mm: float = 0.0
     force_n: float = 0.0
@@ -277,9 +332,10 @@ class GripWorker:
         （与 `ArmWorker` 同款：那些字段没有一个是"连接"参数；角色还额外**跟着臂走**。
         旧设计把它们定死在构造里 ⇒ 改过的值静默失效，见 issue #12。）
 
-        `calibration_path` 只给测试/替身用：`None` = 生产路径，永远取已安装 SDK
-        随包的**出厂标定**（见 `factory_calibration_path`）。显式给值时原样传给
-        `load_calibration(path=...)`，让用例断言"加载的到底是哪一份"。
+        `calibration_path` 只给测试/替身用：`None` = 生产路径，按
+        `calibration_path_for()` 的顺序取（`$LITEGRIP_CALIB` → 现场标定 →
+        随包出厂标定）。显式给值时原样传给 `load_calibration(path=...)`，
+        让用例断言"加载的到底是哪一份"。
         """
         self._params: Optional[GripTeleopParams] = None   # 空 = 还没启过夹爪遥操
         # ⚠ 退化的构造参数在**这里**就拒掉，不要留到线程里才崩：
@@ -410,6 +466,7 @@ class GripWorker:
             with self._lock:
                 self._snap.connected = True
                 self._snap.travel_mm = travel_mm_of(self._cfg)
+                self._snap.calibration = calib or ""
             self._log(f"夹爪已就绪：{self.gcan}  标定={calib or 'SDK 默认'}  "
                       f"travel={travel_mm_of(self._cfg):.2f} mm  "
                       f"close_sign={float(self._cfg.close_sign):+.0f} rad_to_mm="
@@ -425,7 +482,9 @@ class GripWorker:
     def _resolve_calibration_path(self) -> Optional[str]:
         """这次启动要加载的标定文件。
 
-        ⚠ 生产路径（没注入 `gripper_factory`）**一律**用已安装 SDK 随包的出厂标定。
+        ⚠ 生产路径（没注入 `gripper_factory`）按 `calibration_path_for()` 的顺序：
+        `$LITEGRIP_CALIB` → 现场标定 → 随包出厂标定。**不要**退回“永远取出厂
+        标定”：出厂文件是参考机的几何，现场标定才是这台夹爪的限位与 mm/rad。
         注入替身的用例里 CI 上没有 `litegrip`，此时去解析路径会直接 `ImportError`；
         所以替身拿到 `None`（等价于 SDK 的无参调用），要断言路径的用例显式传
         `calibration_path=`。
@@ -433,7 +492,7 @@ class GripWorker:
         if self._calibration_path is not None:
             return self._calibration_path
         if self._factory is _default_gripper_factory:
-            return factory_calibration_path()
+            return calibration_path_for(self.gcan)
         return None
 
     def _poll_loop(self) -> None:
@@ -459,9 +518,23 @@ class GripWorker:
                 running = False
                 self._log("夹爪遥操已停止：夹爪保持当前位置，**不失能**")
                 st = self._grip.teleop_status()
+            # ⚠ 没有遥操环在发帧时也要喂通信看门狗：DM4310 约 400 ms 无帧
+            #   就锁存通信丢失（err=0x0D）并忽略 MIT 帧。旧实现在 enable() 与
+            #   用户点「启动」之间、以及 stop 之后都一句话不发 ⇒ 夹爪其实是软的，
+            #   而快照仍显示 connected。`refresh_status()` 是 0xCC 状态请求：
+            #   算作一次通信、不会动夹爪，并让最后那条持位指令继续生效。
+            if not running and self._snap.connected:
+                self._keepalive()
             self._update(st, running)
             self._publish_state()
             self._stop.wait(self.poll_s)
+
+    def _keepalive(self) -> None:
+        """喂一次通信看门狗（见 `_poll_loop` 里的说明）。失败只记 debug。"""
+        try:
+            self._grip.refresh_status()
+        except Exception:                        # noqa: BLE001
+            log.debug("夹爪保活帧发送失败", exc_info=True)
 
     def _start_session(self) -> dict:
         p = self._params
@@ -472,6 +545,9 @@ class GripWorker:
             host=None if p.role == ROLE_MASTER else p.peer_host(),
             port=p.gport, grip_id=p.grip_id,
             kp=self.kp, kd=self.kd, align=p.align,
+            align_speed_mm_s=p.align_speed_mm_s, lead_cap_mm=p.lead_cap_mm,
+            require_ready=p.require_ready, ready_timeout_s=p.ready_timeout_s,
+            dq_max=p.dq_max, force_feedback=p.force_feedback,
             watchdog_s=self.watchdog_ms / 1000.0, rate_hz=self.rate_hz,
             torque_limit_nm=p.torque_limit_nm,
             # 过力矩不再卸力，而是限力保持 —— 这正是「夹住不掉」的修复。
@@ -571,6 +647,11 @@ class GripWorker:
 
         `teleop_stop()` 内部就是交接持位（主端退出零重力、从端补发一帧当前位），
         SDK 的 `disconnect()` 也**不失能**（构造时 `disable_on_disconnect=False`）。
+
+        ⚠ “保持当前位置”只在 worker 还活着时由 `_poll_loop` 的保活帧维持。
+        本进程退出后没人发帧：DM4310 约 400 ms 后锁存通信丢失并掉力（若电机的
+        `TIMEOUT` 被设为 0，则一直带电保持）。需要退出后仍夹住时，显式失能
+        或用外部保活，不要指望这里的最后一帧。
         """
         self._want = False
         g = self._grip

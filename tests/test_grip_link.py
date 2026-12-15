@@ -31,6 +31,13 @@ class FakeSdk:
         self._pos = self.config.pos_closed_rad
         self.sent = []
         self.disconnects = 0
+        self.refreshes = 0
+        self.enable_calls = 0
+        #: 覆盖状态帧的 `error_code`（None = 由 `is_enabled` 推导）。用来模拟
+        #: “使能标志还是 True、电机却已锁存通信丢失/故障”的那种状态。
+        self.error_code_override = None
+        #: `enable()` 是否清掉上面的覆盖（真 SDK 的 enable 会清锁存故障）。
+        self.enable_clears_fault = True
 
     def connect(self):
         self.is_connected = True
@@ -41,7 +48,10 @@ class FakeSdk:
         return True
 
     def enable(self):
+        self.enable_calls += 1
         self.is_enabled = True
+        if self.enable_clears_fault:
+            self.error_code_override = None
         return True
 
     def disconnect(self):
@@ -49,8 +59,15 @@ class FakeSdk:
         self.is_connected = False
         self.is_enabled = False
 
+    def refresh_status(self):
+        self.refreshes += 1
+        return True
+
     def get_state(self, wait=True):
-        return FakeState(position_rad=self._pos, error_code=1 if self.is_enabled else 0)
+        code = self.error_code_override
+        if code is None:
+            code = 1 if self.is_enabled else 0
+        return FakeState(position_rad=self._pos, error_code=code)
 
     def _send_mit_frame(self, q, kp, kd, dq=0.0, tau=0.0):
         self.sent.append(dict(q=q, kp=kp, kd=kd, dq=dq, tau=tau))
@@ -99,6 +116,37 @@ def test_teleop_requires_enabled_gripper():
     link.connect()
     with pytest.raises(Exception, match="使能"):
         link.teleop_start("master", transport=InProcTeleopTransport())
+
+
+def test_teleop_refuses_a_motor_that_is_not_currently_enabled():
+    """⚠ `is_enabled` 只是“enable() 曾经成功过”的历史标志。
+
+    DM4310 约 400 ms 无帧就锁存通信丢失（err=0x0D），之后忽略 MIT 帧，而这个
+    标志仍是 True。启动前必须读一帧新鲜状态；重使能也救不回来就拒启动。
+    判别力：去掉 `_require_fresh_enabled()` 时本用例会因为会话照常启动而红。
+    """
+    link, sdk = _link()
+    before = sdk.enable_calls
+    sdk.error_code_override = 0x0D
+    sdk.enable_clears_fault = False       # 故障清不掉
+    with pytest.raises(Exception, match="不是使能状态"):
+        link.teleop_start("master", transport=InProcTeleopTransport())
+    assert sdk.enable_calls == before + 1, "拒启动前要尝试一次重新使能"
+    assert link.teleop_status() == {"active": False, "mode": None}
+
+
+def test_teleop_re_enables_a_latched_motor_once():
+    """锁存的通信丢失可以被一次重新使能清掉 ⇒ 会话照常启动。"""
+    link, sdk = _link()
+    before = sdk.enable_calls
+    sdk.error_code_override = 0x0D
+    link.teleop_start("master", transport=InProcTeleopTransport())
+    try:
+        assert sdk.enable_calls == before + 1
+        assert sdk.refreshes >= 2, "启动前要刷新状态（失败一次、成功后一次）"
+        assert link.teleop_status()["active"] is True
+    finally:
+        link.teleop_stop()
 
 
 def test_a_second_session_is_refused_while_one_is_running():

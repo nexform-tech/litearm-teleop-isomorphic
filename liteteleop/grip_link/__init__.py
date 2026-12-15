@@ -166,6 +166,39 @@ class GripLink:
 
     # ── teleop_*：GripWorker 的接口 ───────────────────────────────────
 
+    def _require_fresh_enabled(self) -> None:
+        """Refuse to start on a motor that only *was* enabled.
+
+        ``sdk.is_enabled`` records that ``enable()`` once returned True.  A
+        DM4310 latches a communication-loss fault (err=0x0D) after roughly
+        400 ms without frames and then ignores MIT frames, while that flag
+        stays True.  Read a fresh status frame and require ``err == 1``; try
+        one re-enable first, because ``enable()`` clears a latched fault.
+        """
+        sdk = self._sdk
+        state = None
+        for attempt in range(2):
+            try:
+                refresh = getattr(sdk, "refresh_status", None)
+                if refresh is not None:
+                    refresh()
+                state = sdk.get_state(wait=False)
+            except Exception as e:                # noqa: BLE001
+                raise NotInitializedError(
+                    f"读不到夹爪状态，拒绝启动遥操：{e}") from e
+            if getattr(state, "error_code", None) == 1:
+                return
+            if attempt == 0:
+                try:
+                    sdk.enable()
+                except Exception as e:            # noqa: BLE001
+                    raise NotInitializedError(
+                        f"夹爪重新使能失败，拒绝启动遥操：{e}") from e
+        code = getattr(state, "error_code", None)
+        raise NotInitializedError(
+            f"夹爪当前不是使能状态（err={code}），拒绝启动遥操 —— "
+            "电机可能锁存了通信丢失/故障；检查供电与 CAN 后重新使能。")
+
     def teleop_start(
         self,
         mode: str,
@@ -204,6 +237,7 @@ class GripLink:
             raise NotInitializedError("夹爪未连接")
         if not sdk.is_enabled:
             raise NotInitializedError("夹爪未使能")
+        self._require_fresh_enabled()
         check_ready(sdk.config)
         if self._teleop is not None and self._teleop.is_running:
             raise TeleopBusyError("遥操已经在运行")

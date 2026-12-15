@@ -166,6 +166,63 @@ def test_factory_keeps_motor_enabled_on_disconnect(monkeypatch):
     assert seen.get("disable_on_disconnect") is False
 
 
+def test_worker_feeds_the_motor_watchdog_while_idle():
+    """⚠ enable 之后、遥操未启动（以及 stop 之后）也必须持续发保活帧。
+
+    DM4310 约 400 ms 无帧就锁存通信丢失并忽略 MIT 帧 ⇒ 旧实现在
+    “连接 → 过几秒再点启动”的空窗里把夹爪放软了，而快照仍显示 connected。
+    判别力：去掉 `_poll_loop` 里的 `_keepalive()` 时 `g.refreshes` 为 0。
+    """
+    g = FakeGrip()
+    w = GripWorker("can0", poll_s=0.02, gripper_factory=lambda _c: g)
+    try:
+        w.start()
+        time.sleep(0.3)
+        assert g.refreshes >= 2, f"空闲期间必须保活，实际 {g.refreshes} 次"
+        assert g.teleop_starts == [], "还没点启动，不该开会话"
+    finally:
+        w.stop(timeout=5.0)
+
+
+def test_teleop_tuning_params_go_through_to_the_session():
+    """对齐速度/领先量/ready 门/速度上限/触觉反馈必须原样进 `teleop_start`。
+
+    这些都是旧实现写死成默认值的旋钮；不透传就等于界面改了也不生效。
+    """
+    g = FakeGrip()
+    w = GripWorker("can0", poll_s=0.02, gripper_factory=lambda _c: g)
+    try:
+        w.start()
+        time.sleep(0.15)
+        w.set_teleop(True, GripTeleopParams(
+            ROLE_SLAVE, align_speed_mm_s=5.0, lead_cap_mm=1.0,
+            require_ready=False, ready_timeout_s=0.0, dq_max=2.0,
+            force_feedback=True))
+        time.sleep(0.2)
+        kw = g.teleop_starts[0]
+        assert kw["align_speed_mm_s"] == pytest.approx(5.0)
+        assert kw["lead_cap_mm"] == pytest.approx(1.0)
+        assert kw["require_ready"] is False
+        assert kw["ready_timeout_s"] == pytest.approx(0.0)
+        assert kw["dq_max"] == pytest.approx(2.0)
+        assert kw["force_feedback"] is True
+    finally:
+        w.stop(timeout=5.0)
+
+
+@pytest.mark.parametrize("kw,match", [
+    (dict(align_speed_mm_s=0.0), "align_speed_mm_s"),
+    (dict(align_speed_mm_s=-5.0), "align_speed_mm_s"),
+    (dict(lead_cap_mm=0.0), "lead_cap_mm"),
+    (dict(ready_timeout_s=-1.0), "ready_timeout_s"),
+    (dict(dq_max=0.0), "dq_max"),
+])
+def test_degenerate_teleop_params_are_rejected(kw, match):
+    """退化的遥操参数在构造时就拒（别留到线程里变成“点了没反应”）。"""
+    with pytest.raises(ValueError, match=match):
+        GripTeleopParams(ROLE_SLAVE, **kw)
+
+
 def test_teardown_stops_session_and_disconnects():
     """收尾顺序（spec §8 rule 5）：`teleop_stop()` **然后** `disconnect()`。
 
@@ -261,24 +318,55 @@ def test_factory_calibration_path_is_the_vendored_factory_file():
     assert json.loads(path.read_text(encoding="utf-8"))["calibrated"] is True
 
 
-def test_worker_loads_the_sdk_factory_calibration(monkeypatch):
-    """⚠⚠ 生产路径（没注入工厂）必须显式加载 SDK 随包的出厂标定。
+def test_worker_loads_the_selected_production_calibration(monkeypatch):
+    """⚠⚠ 生产路径必须按 `calibration_path_for()` 选标定，并把实际路径记进快照。
 
     判别力：把 `_run` 里的 `load_calibration(path=...)` 改回无参调用时，
-    `FakeGrip.loaded_path` 会是 `None`，本用例红。
+    `FakeGrip.loaded_path` 会是 `None`；把 `_resolve_calibration_path` 改回
+    永远取出厂文件时，本用例拿到的是别的路径 —— 两种都会红。
     """
     g = FakeGrip()
     monkeypatch.setattr(gw, "_default_gripper_factory", lambda _c: g)
-    monkeypatch.setattr(gw, "factory_calibration_path",
-                        lambda: "/tmp/vendored/factory_calibration.json")
+    monkeypatch.setattr(gw, "calibration_path_for",
+                        lambda channel: "/tmp/site/can1_calibration.json")
     w = GripWorker("can1", poll_s=0.02)
     try:
         w.start()
         time.sleep(0.2)
-        assert g.loaded_path == "/tmp/vendored/factory_calibration.json"
+        assert g.loaded_path == "/tmp/site/can1_calibration.json"
         assert g.loaded is True
+        assert w.snapshot().calibration == "/tmp/site/can1_calibration.json"
     finally:
         w.stop(timeout=5.0)
+
+
+def test_calibration_path_prefers_the_environment_override(tmp_path, monkeypatch):
+    """`$LITEGRIP_CALIB` 是显式选择，优先级最高。"""
+    monkeypatch.setenv("LITEGRIP_CALIB", "/tmp/env_calibration.json")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    assert gw.calibration_path_for("can0") == "/tmp/env_calibration.json"
+
+
+def test_calibration_path_prefers_the_site_file(tmp_path, monkeypatch):
+    """有现场标定（`~/.litegrip/<channel>_calibration.json`）就不再用出厂文件。
+
+    ⚠ 现场标定才带着这台夹爪的限位与 mm/rad；出厂文件是参考机的几何。
+    """
+    monkeypatch.delenv("LITEGRIP_CALIB", raising=False)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    site = tmp_path / ".litegrip" / "can0_calibration.json"
+    site.parent.mkdir()
+    site.write_text("{}", encoding="utf-8")
+    assert Path(gw.calibration_path_for("can0")) == site
+
+
+def test_calibration_path_falls_back_to_the_factory(tmp_path, monkeypatch):
+    """没有现场标定、也没给环境变量时才退回随包出厂文件。"""
+    monkeypatch.delenv("LITEGRIP_CALIB", raising=False)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(gw, "factory_calibration_path",
+                        lambda: "/sdk/factory_calibration.json")
+    assert gw.calibration_path_for("can1") == "/sdk/factory_calibration.json"
 
 
 def test_injected_calibration_path_is_passed_through():

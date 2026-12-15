@@ -107,6 +107,8 @@ class FakeGrip:
         self.enable_calls = 0
         self.zero_gravity_exits = 0
         self.polls = 0
+        #: `refresh_status()` 调用次数 —— worker 的空闲保活帧（0xCC 状态请求）。
+        self.refreshes = 0
         self.sent: List[dict] = []          # 每次 send_mit_frame 的实参
         self.gotos: List[dict] = []         # 每次 goto_rad 的实参
         self.disconnects = 0
@@ -226,6 +228,14 @@ class FakeGrip:
 
     def poll(self, timeout_s: float = 0.0) -> bool:
         self.polls += 1
+        return True
+
+    def refresh_status(self) -> bool:
+        """0xCC 状态请求 —— worker 在遥操没跑时用它喂通信看门狗。
+
+        ⚠ 真 SDK 会在这里发帧并等一帧回复；本替身只计数，不碰状态。
+        """
+        self.refreshes += 1
         return True
 
     def send_mit_frame(self, q: float, kp: float, kd: float,
