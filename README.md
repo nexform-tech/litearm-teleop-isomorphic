@@ -82,9 +82,13 @@ of the SDK contract, so the SDK can be replaced without touching the teleop
 code. `grip_worker._REQUIRED_SDK_API` lists the primitives the middle layer
 needs, and `import_grip_sdk()` refuses a copy that lacks any of them.
 
-The worker always loads the factory calibration bundled with that SDK
-(`litegrip/factory_calibration.json`). It does not read `$LITEGRIP_CALIB` and
-does not use a calibration measured on another machine.
+The worker loads the calibration in this order: `$LITEGRIP_CALIB` when set, then
+the site calibration `~/.litegrip/<channel>_calibration.json`, then the factory
+calibration bundled with that SDK (`litegrip/factory_calibration.json`). The
+factory file is the reference unit's geometry; a site calibration measured on the
+actual gripper is the one to use. The site file is keyed by CAN channel name, so
+after re-plugging adapters confirm it belongs to the unit on that bus, or point
+`$LITEGRIP_CALIB` at the right file.
 
 Bring the CAN bus up first. The gripper needs its own bus (`can0` or `can1`), not
 the arm's CDC port:
@@ -164,7 +168,7 @@ condensed from are not published.
 - Do not `pip install litegrip-python` beside this application. The SDK is vendored in `litegrip/`; a same-named distribution or a `sys.path` entry can shadow it and decide which calibration loads.
 - Do not add a checkout to `sys.path` either. Use `grip_worker.import_grip_sdk()`; it imports the vendored copy and rejects a `litegrip` imported from outside `litegrip/`.
 - Do not edit files under `litegrip/`. Re-vendor instead (`litegrip/VENDORED.md`); the tree-hash test fails on a local edit.
-- Do not call argument-less `load_calibration()` here. It reads `$LITEGRIP_CALIB` and filters by `channel`; pass `grip_worker.factory_calibration_path()`.
+- Do not call argument-less `load_calibration()` here. It filters by `channel`, so a file whose `channel` field names a different bus is skipped; pass `grip_worker.calibration_path_for(channel)` instead.
 - Do not point `--peer` or `--gpeer` at a LAN address when both arms are on one computer. The default is loopback; a subnet-specific address silently produces a link that receives no frames.
 - Do not expect `LiteGrip.close()` to disconnect. It closes the jaws; `disconnect()` drops the link.
 - Do not leave `disable_on_disconnect` at its default when you want the gripper to keep holding. It defaults to `True`, so `disconnect()` disables the motors first.
