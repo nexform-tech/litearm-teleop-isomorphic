@@ -17,8 +17,9 @@ studio 的 `html { font-size: clamp(13px, 1.522vh, 36px) }` 在参考视口 **19
 本模块把它们按**设计 px** 写下来，再由 `px()` 在启动时乘一个全局系数 `SCALE` ——
 等价于 studio 的流体根字号，只是 Qt 没有 rem，只能自己乘：
 
-- `SCALE = clamp(0.79, 屏幕可用高度 / 1080, 2.19)`，上下限逐字取自 studio 的
-  `clamp(13px, 1.522vh, 36px)` 换算（13/16.44 = 0.79、36/16.44 = 2.19）；
+- 设计缩放（设备像素口径）= `clamp(0.79, 屏幕高度 / 1080, 2.19)`，上下限逐字取自
+  studio 的 `clamp(13px, 1.522vh, 36px)` 换算（13/16.44 = 0.79、36/16.44 = 2.19）；
+  `SCALE` 是它再除以 `devicePixelRatio()` —— Qt 已经把逻辑 px 乘过一次 dpr 了；
 - 1920×1080 上 `SCALE = 1.0` ⇒ 所有尺寸与设计稿**逐像素一致**（回归测试钉住）；
 - 720p 落到下限 0.79、4K 是 2.0 —— 与 studio 在同样分辨率下的观感一致。
 
@@ -46,6 +47,7 @@ studio 的 `html { font-size: clamp(13px, 1.522vh, 36px) }` 在参考视口 **19
 """
 from __future__ import annotations
 
+import math
 import os
 from typing import Dict, Tuple
 
@@ -64,7 +66,8 @@ REFERENCE_HEIGHT = 1080.0
 #: 缩放系数的上下限，逐字取自 studio 的 `clamp(13px, 1.522vh, 36px)`：
 #: 13/16.44 = 0.79（再小字就看不清）、36/16.44 = 2.19（更大没有意义）。
 SCALE_MIN, SCALE_MAX = 0.79, 2.19
-#: 环境变量覆盖（`--ui-scale` 也是写它）。现场遇到奇怪的桌面缩放时用它兜底。
+#: 环境变量覆盖（`--ui-scale` 也是写它）。值是**设备口径**：1.0 = 设计尺寸，
+#: 与桌面自己的缩放无关（`init_scale()` 会再除以 dpr）。
 SCALE_ENV = "LITEARM_TELEOP_UI_SCALE"
 
 #: 当前生效的缩放系数。`run()` 在建窗口**之前**调 `init_scale()` 定下来；
@@ -82,20 +85,35 @@ def scale() -> float:
     return SCALE
 
 
-def scale_for(height: float) -> float:
-    """屏幕可用高度 → 缩放系数。非有限/零高度一律当 1.0（拿不到屏幕时别乱缩）。"""
+def scale_for(height: float, dpr: float = 1.0) -> float:
+    """屏幕高度 + 设备像素比 → **设备像素口径**的缩放系数。
+
+    返回值是"设计 px 对应多少设备 px"：`clamp(高度 × dpr / 1080, 0.79, 2.19)`。
+    ⚠ 为什么乘 `dpr`：桌面的缩放（GNOME 200%、Wayland scale）已经让 Qt 把逻辑
+    px 乘了一遍 dpr；如果不把上下限也换算到设备口径，1080p 面板开 200% 时可用
+    高度只剩 540，会被 0.79 的地板抬到 1.58 倍 —— 比设计大，而且 --ui-scale 的
+    "1.0 = 设计尺寸"也就无从谈起。乘上 dpr 后：1080p@200% ⇒ 1.0、4K@200% ⇒ 2.0。
+    """
     try:
         h = float(height)
+        r = float(dpr)
     except (TypeError, ValueError):
         return 1.0
-    if h != h or h <= 0:                     # NaN / 0 / 负
+    if not math.isfinite(h) or not math.isfinite(r) or h <= 0 or r <= 0:
         return 1.0
-    return max(SCALE_MIN, min(SCALE_MAX, h / REFERENCE_HEIGHT))
+    return max(SCALE_MIN, min(SCALE_MAX, h * r / REFERENCE_HEIGHT))
 
 
 def px(v: float) -> int:
-    """设计 px → 本机 px。**所有界面尺寸都要过这里**（见模块 docstring）。"""
-    return max(1, int(round(float(v) * SCALE)))
+    """设计 px → 本机 px。**所有界面尺寸都要过这里**（见模块 docstring）。
+
+    `v <= 0` 原样给 0（显式表达"不要这个尺寸"）；正数至少 1，免得 0.79 档上
+    1px 的描边被四舍五入掉。
+    """
+    f = float(v) * SCALE
+    if f <= 0:
+        return 0
+    return max(1, int(round(f)))
 
 
 def rad(key: str) -> int:
@@ -104,7 +122,7 @@ def rad(key: str) -> int:
 
 
 def screen_size() -> Tuple[int, int]:
-    """屏幕可用区域（逻辑 px）。窗口尺寸用它夹住，别让窗口比屏幕还大。"""
+    """屏幕**可用区域**（逻辑 px，扣掉任务栏/面板）。窗口尺寸用它夹住。"""
     return _SCREEN_SIZE
 
 
@@ -126,19 +144,34 @@ def init_scale(app) -> float:
     """
     global SCALE, _SCREEN_SIZE
     screen = app.primaryScreen() if app is not None else None
-    geo = screen.availableGeometry() if screen is not None else None
+    #: ⚠ 两套尺寸各管一件事：
+    #:   · **全屏高度**（`geometry()`）定系数 —— 1080p 桌面的任务栏不该把设计基准
+    #:     从 1080 拉到 1053，那会让"1920×1080 上逐像素一致"变成 0.975；
+    #:   · **可用区域**（`availableGeometry()`）夹窗口 —— 窗口不能压到任务栏底下。
+    geo = screen.geometry() if screen is not None else None
+    avail = screen.availableGeometry() if screen is not None else None
     # ⚠ 屏幕尺寸**无条件**记下来，哪怕系数是覆盖值 —— 否则 `--ui-scale 1` 在小屏上
     #   会把窗口又放回 1560×980，照样伸到屏幕外。
-    if geo is not None:
-        _SCREEN_SIZE = (max(1, geo.width()), max(1, geo.height()))
+    if avail is not None:
+        _SCREEN_SIZE = (max(1, avail.width()), max(1, avail.height()))
+    dpr = 1.0
+    if screen is not None:
+        try:
+            dpr = max(1.0, float(screen.devicePixelRatio() or 1.0))
+        except (TypeError, ValueError):
+            dpr = 1.0
     raw = os.environ.get(SCALE_ENV, "").strip()
     if raw:
+        # ⚠ 覆盖值是**设备口径**（1.0 = 设计尺寸，与桌面缩放无关）⇒ 再折成逻辑系数。
         try:
-            SCALE = max(0.25, min(4.0, float(raw)))
+            effective = float(raw)
         except ValueError:
-            SCALE = 1.0
+            effective = 1.0
+        if not math.isfinite(effective):
+            effective = 1.0
+        SCALE = max(0.25, min(4.0, effective)) / dpr
         return SCALE
-    SCALE = scale_for(geo.height()) if geo is not None else 1.0
+    SCALE = scale_for(geo.height(), dpr) / dpr if geo is not None else 1.0
     return SCALE
 
 # ────────────────────────── 颜色令牌 ──────────────────────────

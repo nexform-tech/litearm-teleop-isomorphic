@@ -162,8 +162,8 @@ class MetricsChart(QtWidgets.QWidget):
 
         left, right, top, bottom = px(46), px(6), px(8), px(24)
         plot = QtCore.QRectF(r.left() + left, r.top() + top,
-                             max(10, r.width() - left - right),
-                             max(10, r.height() - top - bottom))
+                             max(px(10), r.width() - left - right),
+                             max(px(10), r.height() - top - bottom))
 
         vals = [v for s in self._series for v in s if v is not None]
         if vals:
@@ -195,7 +195,10 @@ class MetricsChart(QtWidgets.QWidget):
 
         # ── y 网格线 + 刻度（x 网格按 studio 是**关**的）──
         f_tick = QtGui.QFont(FONT_MONO.split(",")[0].strip('"'))
-        f_tick.setPointSizeF(7 * scale())
+        # ⚠ 用**像素**字号，不用磅值：磅值跟着桌面的逻辑 DPI 走（Xft.dpi=192 时
+        #   7pt 量出 23px），而 QSS 里的 px 字号不跟 ⇒ 刻度字会盖到图上。
+        #   9.3 / 13.3 是 7pt / 10pt 在 96 dpi 下的像素当量。
+        f_tick.setPixelSize(px(9.3))
         p.setFont(f_tick)
         for tv in ticks:
             y = y_of(tv)
@@ -255,7 +258,7 @@ class MetricsChart(QtWidgets.QWidget):
         if self._notice:
             p.setPen(QtGui.QPen(QtGui.QColor(C["ink_faint"]), 1))
             f = QtGui.QFont(FONT_SANS.split(",")[0].strip('"'))
-            f.setPointSizeF(10 * scale())
+            f.setPixelSize(px(13.3))
             p.setFont(f)
             p.drawText(plot, QtCore.Qt.AlignCenter, self._notice)
 
@@ -380,7 +383,7 @@ class MetricsCard(Card):
         for i, (row, bar, val) in enumerate(self.rows):
             on = i in self._shown
             color = joint_color(i) if on else C["line_strong"]
-            bar.setStyleSheet(f"QLabel {{ background: {color}; border-radius: 1px; }}")
+            bar.setStyleSheet(f"QLabel {{ background: {color}; border-radius: {px(1)}px; }}")
             v = None
             if last is not None and i < len(last[key]):
                 v = last[key][i]

@@ -43,8 +43,8 @@ def main(argv=None) -> int:
     ap.add_argument("--gport", type=int, default=None, help="夹爪 zenoh 端口")
     ap.add_argument("--grip-id", default=None, help="夹爪 topic 里的 grip_id（两端须一致）")
     ap.add_argument("--ui-scale", type=float, default=None,
-                    help="界面缩放系数覆盖（默认按屏幕可用高度自动定：1080 高 = 1.0；"
-                         "小屏/桌面缩放异常时用来兜底）")
+                    help="界面缩放覆盖（设备像素口径：1.0 = 设计尺寸，"
+                         "与桌面自己的缩放无关；默认按屏幕高度自动定）")
     a = ap.parse_args(argv)
 
     from .settings import load_settings

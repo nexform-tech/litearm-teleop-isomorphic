@@ -91,16 +91,19 @@ sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
 
 ### Screen scaling
 
-The UI scales with the screen's available height: factor = height / 1080, clamped
-to 0.79-2.19, the same range as `litearm-studio`'s fluid root font size. At
-1920x1080 the factor is 1 and the UI matches the design pixel for pixel; 720p
-lands on the floor and 4K on 2.0. The window is clamped to the available screen
-area and maximized when the design size does not fit, so a small panel or an
-RDK X5 no longer shows a UI larger than the screen.
+The UI scales with the screen height: factor = height / 1080, clamped to
+0.79-2.19, the same range as `litearm-studio`'s fluid root font size. At
+1920x1080 the factor is 1 and the UI matches the design pixel for pixel — the
+taskbar does not count: the factor uses the full screen height, and only the
+window clamp uses the available area. At 720p the factor lands on the floor,
+at 4K on 2.0. The window is clamped to the available screen area and maximized
+when the design size does not fit, so a small panel or an RDK X5 no longer
+shows a UI larger than the screen.
 
-A desktop-level scale (GNOME at 200%, `Xft.dpi` on Xfce, a `QT_SCALE_FACTOR`
-baked into the image) stacks on top of that and makes the UI twice the design
-size. Override the factor:
+A desktop-level scale (GNOME at 200%, the Wayland scale) is already accounted
+for: on a 1080p panel at 200% the logical factor is 0.5 and the text is still
+12 device pixels, as designed. `--ui-scale` is a factor in device pixels —
+1.0 is the design size regardless of the desktop scale:
 
 ```bash
 python -m liteteleop --role master --cdc /dev/ttyACM0 --ui-scale 1

@@ -44,10 +44,19 @@ jobs:
       #   Installing "zenoh" fails with "from versions: none" before any test runs
       #   — which is exactly what this workflow did until 2026-09-29.
       # pyserial is the vendored arm SDK's runtime dependency.
+      # PyQt5 is installed so the GUI tests actually run here: without it they
+      # `importorskip` and every offscreen regression check silently skips, which
+      # is how a pixel-behaviour change could ship with a green check on CI.
       - name: Install dependencies
-        run: python3 -m pip install --upgrade pip && python3 -m pip install pytest "eclipse-zenoh>=1.6" "pyserial>=3.4"
+        run: python3 -m pip install --upgrade pip && python3 -m pip install pytest "eclipse-zenoh>=1.6" "pyserial>=3.4" "PyQt5>=5.15"
+
+      # The PyQt5 wheels bundle Qt but not the system graphics libraries it links.
+      - name: Install Qt runtime libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libdbus-1-3
 
       - name: Run test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: python3 -m pytest tests -q
 
       - name: Lint Markdown

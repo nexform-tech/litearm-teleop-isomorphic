@@ -75,7 +75,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_estop.setStyleSheet(
             f"QPushButton {{ {theme.sans(12.5, 600)} color: {theme.C['danger']};"
             f" background: {theme.C['danger_soft']};"
-            f" border: 1px solid {theme.C['danger_line']};"
+            f" border: {theme.px(1)}px solid {theme.C['danger_line']};"
             f" border-radius: {theme.rad('md')}px; padding: {theme.px(5)}px {theme.px(12)}px; }}"
             f"QPushButton:hover {{ background: {theme.C['danger_line']}; }}"
             f"QPushButton:disabled {{ color: {theme.C['ink_ghost']};"
@@ -434,6 +434,12 @@ class MainWindow(QtWidgets.QMainWindow):
         super().closeEvent(ev)
 
 
+def _fills_screen(w) -> bool:
+    """窗口尺寸顶到屏幕边 ⇒ 设计尺寸装不下，该最大化（别留一条屏幕外的边）。"""
+    sw, sh = theme.screen_size()
+    return w.width() >= sw or w.height() >= sh
+
+
 def run(argv=None, settings=None) -> int:
     argv = list(sys.argv if argv is None else argv)
     app = QtWidgets.QApplication(argv)
@@ -442,7 +448,6 @@ def run(argv=None, settings=None) -> int:
     theme.init_scale(app)
     w = MainWindow(settings or load_settings())
     w.show()
-    # 设计窗口装不下（窗口尺寸已被夹到屏幕边）⇒ 直接最大化，别留一条屏幕外的边
-    if w.width() >= theme.screen_size()[0] or w.height() >= theme.screen_size()[1]:
+    if _fills_screen(w):
         w.showMaximized()
     return app.exec_()
