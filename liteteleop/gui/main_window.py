@@ -42,7 +42,9 @@ class MainWindow(QtWidgets.QMainWindow):
         super().__init__(parent)
         self.s = settings
         self.setWindowTitle("LiteArm 同构遥操 · 主/从 · zenoh 点对点")
-        self.resize(1560, 980)
+        # ⚠ 窗口尺寸同样过 `theme.window_size()`：按屏幕高度缩放并**夹到可用区域**，
+        #   否则 1560×980 在小屏（1024×600 / 1280×720）上根本装不下。
+        self.resize(*theme.window_size(1560, 980))
         self.setStyleSheet(theme.qss())
 
         self.worker: ArmWorker | None = None
@@ -74,7 +76,7 @@ class MainWindow(QtWidgets.QMainWindow):
             f"QPushButton {{ {theme.sans(12.5, 600)} color: {theme.C['danger']};"
             f" background: {theme.C['danger_soft']};"
             f" border: 1px solid {theme.C['danger_line']};"
-            f" border-radius: {theme.RADIUS['md']}px; padding: 5px 12px; }}"
+            f" border-radius: {theme.rad('md')}px; padding: {theme.px(5)}px {theme.px(12)}px; }}"
             f"QPushButton:hover {{ background: {theme.C['danger_line']}; }}"
             f"QPushButton:disabled {{ color: {theme.C['ink_ghost']};"
             f" background: {theme.C['line_soft']}; border-color: {theme.C['line']}; }}")
@@ -435,6 +437,12 @@ class MainWindow(QtWidgets.QMainWindow):
 def run(argv=None, settings=None) -> int:
     argv = list(sys.argv if argv is None else argv)
     app = QtWidgets.QApplication(argv)
+    # ⚠ 缩放必须在**建窗口之前**定下来：所有设计 px 都是在构造控件时算进 QSS
+    #   与布局的，之后再改 SCALE 不会回头重排。
+    theme.init_scale(app)
     w = MainWindow(settings or load_settings())
     w.show()
+    # 设计窗口装不下（窗口尺寸已被夹到屏幕边）⇒ 直接最大化，别留一条屏幕外的边
+    if w.width() >= theme.screen_size()[0] or w.height() >= theme.screen_size()[1]:
+        w.showMaximized()
     return app.exec_()

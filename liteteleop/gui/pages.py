@@ -47,7 +47,7 @@ from ..wire import N_JOINTS
 from .cards import (Badge, Card, MetricTile, ScrollColumn, SegmentedControl,
                     StopButton, field_row, hint, separator)
 from .chart import MetricsCard
-from .theme import C, RADIUS, mono, sans
+from .theme import C, mono, px, rad, sans
 from .widgets import JointTable
 
 __all__ = ["TeleopPage", "can_channels"]
@@ -75,12 +75,12 @@ def ro_field(text: str, width: int = 96, tip: str = "") -> QtWidgets.QLineEdit:
     """
     w = QtWidgets.QLineEdit(text)
     w.setReadOnly(True)
-    w.setFixedWidth(width)
+    w.setFixedWidth(px(width))
     w.setFocusPolicy(QtCore.Qt.NoFocus)
     w.setStyleSheet(
         f"QLineEdit {{ {mono(12)} color: {C['ink_soft']}; background: {C['line_soft']};"
-        f" border: 1px solid {C['line']}; border-radius: {RADIUS['md']}px;"
-        f" padding: 3px 7px; }}")
+        f" border: {px(1)}px solid {C['line']}; border-radius: {rad('md')}px;"
+        f" padding: {px(3)}px {px(7)}px; }}")
     if tip:
         w.setToolTip(tip)
     return w
@@ -96,7 +96,7 @@ def _spin(val: int, lo: int, hi: int, width: int = 88) -> QtWidgets.QSpinBox:
     w = QtWidgets.QSpinBox()
     w.setRange(lo, hi)
     w.setValue(val)
-    w.setFixedWidth(width)
+    w.setFixedWidth(px(width))
     return w
 
 
@@ -117,7 +117,7 @@ class LinkCard(Card):
         self.header.addWidget(self.badge)
 
         peers = QtWidgets.QHBoxLayout()
-        peers.setSpacing(6)
+        peers.setSpacing(px(6))
         self.peer_master = self._peer_box("主臂", "零重力拖动 · 发布关节流")
         self.arrow = QtWidgets.QLabel(">>>")
         self.arrow.setStyleSheet(f"QLabel {{ {mono(13, 700)} color: {C['ink_faint']}; }}")
@@ -128,7 +128,7 @@ class LinkCard(Card):
         self.body.addLayout(peers)
 
         tiles = QtWidgets.QHBoxLayout()
-        tiles.setSpacing(10)
+        tiles.setSpacing(px(10))
         self.t_hz = MetricTile("发布/接收", "Hz")
         self.t_frames = MetricTile("帧数")
         self.t_age = MetricTile("帧龄", "ms")
@@ -140,13 +140,13 @@ class LinkCard(Card):
     def _peer_box(self, name: str, desc: str) -> QtWidgets.QFrame:
         f = QtWidgets.QFrame()
         f.setStyleSheet(
-            f"QFrame {{ background: {C['line_soft']}; border: 1px solid {C['line']};"
-            f" border-radius: {RADIUS['md']}px; }}")
+            f"QFrame {{ background: {C['line_soft']}; border: {px(1)}px solid {C['line']};"
+            f" border-radius: {rad('md')}px; }}")
         lay = QtWidgets.QVBoxLayout(f)
-        lay.setContentsMargins(8, 6, 8, 6)
-        lay.setSpacing(2)
+        lay.setContentsMargins(px(8), px(6), px(8), px(6))
+        lay.setSpacing(px(2))
         top = QtWidgets.QHBoxLayout()
-        top.setSpacing(5)
+        top.setSpacing(px(5))
         lab = QtWidgets.QLabel(name)
         lab.setStyleSheet(f"QLabel {{ {sans(12.5, 600)} color: {C['ink']}; }}")
         # ⚠ 徽标**必须无条件建好并加进布局** —— 只在主臂那侧加的话，从臂的
@@ -265,17 +265,17 @@ class TeleopPage(QtWidgets.QWidget):
         super().__init__(parent)
         self.gs = settings if settings is not None else Settings()
         outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(14, 14, 14, 14)
-        outer.setSpacing(14)
+        outer.setContentsMargins(px(14), px(14), px(14), px(14))
+        outer.setSpacing(px(14))
 
         cols = QtWidgets.QHBoxLayout()
-        cols.setSpacing(14)
+        cols.setSpacing(px(14))
         outer.addLayout(cols, 1)
 
         # ── 左栏：**连接在最上面**（左上角）──
         self.left = ScrollColumn()
-        self.left.setMinimumWidth(400)
-        self.left.setMaximumWidth(470)
+        self.left.setMinimumWidth(px(400))
+        self.left.setMaximumWidth(px(470))
         # ⚠ 「连接」组**不进左栏** —— 它归顶栏（见 `_build_connect_bar`）
         self.connect_bar = self._build_connect_bar()
         self.link_card = LinkCard()
@@ -294,7 +294,7 @@ class TeleopPage(QtWidgets.QWidget):
 
         # ── 中栏（吃余量，可滚动）：只有"让臂/夹爪动起来"这两件 + 载荷 ──
         self.mid = ScrollColumn()
-        self.mid.setMinimumWidth(470)
+        self.mid.setMinimumWidth(px(470))
         self.arm_card = self._build_arm_card()
         self.grip_card = self._build_grip_card()
         self.payload_card = self._build_payload_card()
@@ -305,11 +305,11 @@ class TeleopPage(QtWidgets.QWidget):
 
         # ── 右栏 ──
         right = QtWidgets.QWidget()
-        right.setMinimumWidth(300)
-        right.setMaximumWidth(380)
+        right.setMinimumWidth(px(300))
+        right.setMaximumWidth(px(380))
         rl = QtWidgets.QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        rl.setSpacing(12)
+        rl.setSpacing(px(12))
 
         self.stop = StopButton("STOP")
         self.stop.setToolTip(
@@ -344,15 +344,15 @@ class TeleopPage(QtWidgets.QWidget):
         bar = QtWidgets.QWidget()
         lay = QtWidgets.QHBoxLayout(bar)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(7)
+        lay.setSpacing(px(7))
 
         lay.addWidget(QtWidgets.QLabel("CDC 口"))
         # ⚠ **两条以上同型号臂时必须显式选**（VID:PID 相同，自动挑会挑错且不报错）
         self.cb_port = QtWidgets.QComboBox()
         # 顶栏高度固定 58px、横向很挤 ⇒ 这个下拉要能被压缩；
         # 完整标签（含序列号）放 tooltip 与下拉列表里。
-        self.cb_port.setMinimumWidth(140)
-        self.cb_port.setMaximumWidth(240)
+        self.cb_port.setMinimumWidth(px(140))
+        self.cb_port.setMaximumWidth(px(240))
         self.cb_port.setSizeAdjustPolicy(
             QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.cb_port.setMinimumContentsLength(10)
@@ -366,7 +366,7 @@ class TeleopPage(QtWidgets.QWidget):
 
         self.btn_connect = QtWidgets.QPushButton("连接臂")
         self.btn_connect.setProperty("variant", "primaryAction")
-        self.btn_connect.setFixedWidth(96)
+        self.btn_connect.setFixedWidth(px(96))
         self.btn_connect.clicked.connect(self.connect_clicked.emit)  # type: ignore[arg-type]
         lay.addWidget(self.btn_connect)
 
@@ -376,7 +376,7 @@ class TeleopPage(QtWidgets.QWidget):
         #   没有这一步就只能关掉整个程序才能换口/换角色（真机双臂时很别扭）。
         self.btn_disconnect = QtWidgets.QPushButton("断开")
         self.btn_disconnect.setProperty("variant", "outline")
-        self.btn_disconnect.setFixedWidth(80)
+        self.btn_disconnect.setFixedWidth(px(80))
         self.btn_disconnect.setToolTip(
             "断开：停遥操 → 受控接管 movej → 关 zenoh → 关臂。\n"
             "⛔ **不失能** —— 臂保持使能与当前位置，不会自由落体。")
@@ -419,11 +419,11 @@ class TeleopPage(QtWidgets.QWidget):
 
         # ── 地址（真输入框）──
         self.ed_peer = QtWidgets.QLineEdit(self.gs.peer)
-        self.ed_peer.setFixedWidth(140)
+        self.ed_peer.setFixedWidth(px(140))
         self.ed_peer.setPlaceholderText("主臂 IP（从臂填）")
         self.sp_port = _spin(self.gs.jport, 1, 65535, 96)
         self.ed_arm_id = QtWidgets.QLineEdit(self.gs.arm_id)
-        self.ed_arm_id.setFixedWidth(92)
+        self.ed_arm_id.setFixedWidth(px(92))
         card.add_row("主臂 IP", self.ed_peer, "端口", self.sp_port,
                      "主臂 ID", self.ed_arm_id)
         card.add_row("", rc_label("↑ 四个都是**遥操参数**：在点「启动遥操」时读取"
@@ -537,12 +537,12 @@ class TeleopPage(QtWidgets.QWidget):
         # ⚠ `can0` 只是**占位提示**，不是默认值 —— 未填通道 ⇒ 不启用夹爪遥操。
         #    在显示时把 `can0` 写进 `gcan` 会把「默认不启用」静默变成「默认启用」。
         self.ed_gcan.setPlaceholderText("can0")
-        self.ed_gcan.setFixedWidth(92)
+        self.ed_gcan.setFixedWidth(px(92))
         self.sp_gport = _spin(self.gs.gport, 1, 65535, 96)
         self.ed_grip_id = QtWidgets.QLineEdit(self.gs.grip_id)
-        self.ed_grip_id.setFixedWidth(92)
+        self.ed_grip_id.setFixedWidth(px(92))
         self.ed_gpeer = QtWidgets.QLineEdit(self.gs.gpeer)
-        self.ed_gpeer.setFixedWidth(140)
+        self.ed_gpeer.setFixedWidth(px(140))
         card.add_row("本夹爪通道", self.ed_gcan, "端口", self.sp_gport,
                      "grip_id", self.ed_grip_id)
         card.add_row("主夹爪 IP", self.ed_gpeer)
@@ -561,7 +561,7 @@ class TeleopPage(QtWidgets.QWidget):
         self.sp_gtorque.setDecimals(2)
         self.sp_gtorque.setSingleStep(0.1)
         self.sp_gtorque.setValue(self.gs.grip_torque_limit_nm)
-        self.sp_gtorque.setFixedWidth(80)
+        self.sp_gtorque.setFixedWidth(px(80))
         card.add_row("从端力矩上限", self.sp_gtorque, "Nm")
         card.add(hint("默认 <b>0 = 关闭判定</b>：从端纯位置跟随，抓取时不切换控制模式。"
                       "设成非零后，力矩超过上限即<b>限力保持</b>：以该力矩继续压住工件"
@@ -614,15 +614,15 @@ class TeleopPage(QtWidgets.QWidget):
         self.sp_mass.setDecimals(3)
         self.sp_mass.setSingleStep(0.05)
         self.sp_mass.setSuffix(" kg")
-        self.sp_mass.setFixedWidth(110)
+        self.sp_mass.setFixedWidth(px(110))
         self.sp_mass.setValue(servo.DEFAULT_PAYLOAD_MASS)
         self.sp_com = []
         row = QtWidgets.QHBoxLayout()
-        row.setSpacing(8)
+        row.setSpacing(px(8))
         row.addWidget(QtWidgets.QLabel("质量"))
         row.addWidget(self.sp_mass)
         for k, name in enumerate(("质心 X", "质心 Y", "质心 Z")):
-            row.addSpacing(10)
+            row.addSpacing(px(10))
             lab = QtWidgets.QLabel(name)
             lab.setProperty("role", "fieldLabel")
             row.addWidget(lab)
@@ -631,7 +631,7 @@ class TeleopPage(QtWidgets.QWidget):
             sp.setDecimals(4)
             sp.setSingleStep(0.005)
             sp.setSuffix(" m")
-            sp.setFixedWidth(105)
+            sp.setFixedWidth(px(105))
             sp.setValue(servo.DEFAULT_PAYLOAD_COM[k])
             self.sp_com.append(sp)
             row.addWidget(sp)

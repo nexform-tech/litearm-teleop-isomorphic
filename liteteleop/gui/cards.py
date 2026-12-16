@@ -1,7 +1,8 @@
 """控件语汇 —— 卡片 / 徽标 / 分段控件 / 指标块 / 大 STOP。
 
 逐个对着 `litearm-studio` 的组件写，出处标在各自的 docstring 里。
-尺寸按 studio 的参考视口（1rem = 16.44px）**折算成 px 写死**，见 `theme.py`。
+尺寸按 studio 的参考视口（1rem = 16.44px）折算成**设计 px**，由 `theme.px()` 按
+屏幕高度统一缩放 —— 见 `theme.py` 的「换算基准与缩放」。
 
 ⚠ 这一层**只管长相**，不碰任何业务状态 —— 业务在 `pages.py`。
 """
@@ -11,7 +12,7 @@ from typing import List, Optional, Sequence
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from .theme import C, FONT_MONO, FONT_SANS, RADIUS, mono, sans
+from .theme import C, FONT_SANS, mono, px, rad, sans
 
 __all__ = [
     "Card", "Badge", "StatusPill", "SegmentedControl", "MetricTile",
@@ -35,7 +36,7 @@ def hint(text: str, role: str = "hint", wrap: bool = True) -> QtWidgets.QLabel:
 def separator() -> QtWidgets.QFrame:
     f = QtWidgets.QFrame()
     f.setProperty("role", "separator")
-    f.setFixedHeight(1)
+    f.setFixedHeight(px(1))
     return f
 
 
@@ -58,15 +59,15 @@ class Card(QtWidgets.QFrame):
         self.setObjectName("Card")
         self.setStyleSheet(
             f"QFrame#Card {{ background: {C['card']};"
-            f" border: 1px solid {C['line']};"
-            f" border-radius: {RADIUS['xl']}px; }}")
+            f" border: {px(1)}px solid {C['line']};"
+            f" border-radius: {rad('xl')}px; }}")
         lay = QtWidgets.QVBoxLayout(self)
-        lay.setContentsMargins(padding, padding, padding, padding)
-        lay.setSpacing(spacing)
+        lay.setContentsMargins(px(padding), px(padding), px(padding), px(padding))
+        lay.setSpacing(px(spacing))
 
         self.header = QtWidgets.QHBoxLayout()
         self.header.setContentsMargins(0, 0, 0, 0)
-        self.header.setSpacing(8)
+        self.header.setSpacing(px(8))
         self.title = _lab(title, "cardTitle")
         self.header.addWidget(self.title)
         self.header.addStretch(1)
@@ -80,7 +81,7 @@ class Card(QtWidgets.QFrame):
         #: 卡体 —— 调用方往这里塞内容。
         self.body = QtWidgets.QVBoxLayout()
         self.body.setContentsMargins(0, 0, 0, 0)
-        self.body.setSpacing(8)
+        self.body.setSpacing(px(8))
         lay.addLayout(self.body)
 
     def set_badge(self, badge: Optional[QtWidgets.QWidget]) -> None:
@@ -100,7 +101,7 @@ class Card(QtWidgets.QFrame):
 
     def add_row(self, *widgets, spacing: int = 8, stretch_at_end: bool = True) -> QtWidgets.QHBoxLayout:
         row = QtWidgets.QHBoxLayout()
-        row.setSpacing(spacing)
+        row.setSpacing(px(spacing))
         for w in widgets:
             if w is None:
                 row.addStretch(1)
@@ -148,8 +149,8 @@ class Badge(QtWidgets.QLabel):
         self._variant = variant
         self.setStyleSheet(
             f"QLabel {{ background: {bg}; color: {fg};"
-            f" border: 1px solid {line}; border-radius: {RADIUS['pill']}px;"
-            f" padding: 1px 8px; {sans(12.33, 500)} }}")
+            f" border: {px(1)}px solid {line}; border-radius: {rad('pill')}px;"
+            f" padding: {px(1)}px {px(8)}px; {sans(12.33, 500)} }}")
 
     def set_state(self, text: str, variant: str) -> None:
         self.setText(text)
@@ -167,17 +168,17 @@ class StatusPill(QtWidgets.QFrame):
     def __init__(self, text: str = "未连接", parent=None):
         super().__init__(parent)
         lay = QtWidgets.QHBoxLayout(self)
-        lay.setContentsMargins(11, 4, 11, 4)
-        lay.setSpacing(7)
+        lay.setContentsMargins(px(11), px(4), px(11), px(4))
+        lay.setSpacing(px(7))
         self.dot = QtWidgets.QFrame()
-        self.dot.setFixedSize(7, 7)
+        self.dot.setFixedSize(px(7), px(7))
         self.lab = QtWidgets.QLabel(text)
         self.lab.setStyleSheet(f"QLabel {{ {sans(12.84, 600)} color: {C['ink_muted']}; }}")
         lay.addWidget(self.dot)
         lay.addWidget(self.lab)
         # ⚠ 钉死高度：放进 58px 的顶栏后，布局会把它**纵向拉伸**成一整块
         #   空荡荡的方框（离屏截图里量到 ~37px 高、比里面的字高一倍）。
-        self.setFixedHeight(27)
+        self.setFixedHeight(px(27))
         self.set_state(text, "idle")
 
     def set_state(self, text: str, kind: str = "idle") -> None:
@@ -188,10 +189,10 @@ class StatusPill(QtWidgets.QFrame):
         self.lab.setText(text)
         self.lab.setStyleSheet(f"QLabel {{ {sans(12.84, 600)} color: {color}; }}")
         self.dot.setStyleSheet(
-            f"QFrame {{ background: {color}; border-radius: 3.5px; }}")
+            f"QFrame {{ background: {color}; border-radius: {px(3.5)}px; }}")
         self.setStyleSheet(
-            f"QFrame {{ background: {bg}; border: 1px solid {border};"
-            f" border-radius: {RADIUS['pill']}px; }}")
+            f"QFrame {{ background: {bg}; border: {px(1)}px solid {border};"
+            f" border-radius: {rad('pill')}px; }}")
 
 
 # ────────────────────────── 分段控件 ──────────────────────────
@@ -215,8 +216,8 @@ class SegmentedControl(QtWidgets.QFrame):
         self._size = size
         self._buttons: List[QtWidgets.QPushButton] = []
         lay = QtWidgets.QHBoxLayout(self)
-        lay.setContentsMargins(3, 3, 3, 3)
-        lay.setSpacing(3)
+        lay.setContentsMargins(px(3), px(3), px(3), px(3))
+        lay.setSpacing(px(3))
 
         pad_v, pad_h, fsize = {
             "md": (5, 12, 12.84),
@@ -239,17 +240,17 @@ class SegmentedControl(QtWidgets.QFrame):
 
         self.setStyleSheet(
             f"SegmentedControl {{ background: {C['line_soft']};"
-            f" border-radius: 9px; }}")
+            f" border-radius: {px(9)}px; }}")
 
     @staticmethod
     def _item_qss(active: bool, pad_v: int, pad_h: int, fsize: float) -> str:
         if active:
             return (f"QPushButton {{ background: {C['seg_active']}; color: {C['ink']};"
-                    f" border: none; border-radius: 7px;"
-                    f" padding: {pad_v}px {pad_h}px; {sans(fsize, 600)} }}")
+                    f" border: none; border-radius: {px(7)}px;"
+                    f" padding: {px(pad_v)}px {px(pad_h)}px; {sans(fsize, 600)} }}")
         return (f"QPushButton {{ background: transparent; color: {C['ink_subtle']};"
-                f" border: none; border-radius: 7px;"
-                f" padding: {pad_v}px {pad_h}px; {sans(fsize, 500)} }}"
+                f" border: none; border-radius: {px(7)}px;"
+                f" padding: {px(pad_v)}px {px(pad_h)}px; {sans(fsize, 500)} }}"
                 f"QPushButton:hover {{ color: {C['ink_strong']}; }}")
 
     def _on_click(self, idx: int) -> None:
@@ -266,8 +267,8 @@ class SegmentedControl(QtWidgets.QFrame):
             # ⚠ studio 的选中项靠阴影浮起、无描边。QSS 无 box-shadow ⇒ 用效果补。
             if active:
                 eff = QtWidgets.QGraphicsDropShadowEffect(b)
-                eff.setBlurRadius(4)
-                eff.setOffset(0, 1)
+                eff.setBlurRadius(px(4))
+                eff.setOffset(0, px(1))
                 eff.setColor(QtGui.QColor(16, 24, 40, 26))     # rgba(16,24,40,.1)
                 b.setGraphicsEffect(eff)
             else:
@@ -308,12 +309,12 @@ class MetricTile(QtWidgets.QFrame):
         super().__init__(parent)
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(2)
+        lay.setSpacing(px(2))
         self.lab = QtWidgets.QLabel(label)
         self.lab.setStyleSheet(f"QLabel {{ {sans(12.33, 500)} color: {C['muted_foreground']}; }}")
         row = QtWidgets.QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(3)
+        row.setSpacing(px(3))
         self.val = QtWidgets.QLabel("—")
         self.val.setStyleSheet(f"QLabel {{ {mono(14.38, 700)} color: {C['foreground']}; }}")
         self.unit = QtWidgets.QLabel(unit)
@@ -351,14 +352,14 @@ class StopButton(QtWidgets.QPushButton):
         super().__init__(text, parent)
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
-        self.setMinimumHeight(95)
+        self.setMinimumHeight(px(95))
         self.setStyleSheet(
             f"QPushButton {{ color: #ffffff; border: none;"
-            f" border-radius: {RADIUS['xl']}px;"
+            f" border-radius: {rad('xl')}px;"
             f" background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
             f"   stop:0 {C['stop_top']}, stop:1 {C['stop_bottom']});"
             f" font-family: {FONT_SANS};"
-            f" font-size: 41px; font-weight: 800; letter-spacing: 3px; }}"
+            f" font-size: {px(41)}px; font-weight: 800; letter-spacing: {px(3)}px; }}"
             f"QPushButton:disabled {{ background: {C['line']}; color: {C['ink_ghost']}; }}")
 
     def set_enabled_look(self, on: bool) -> None:
@@ -385,7 +386,7 @@ class ScrollColumn(QtWidgets.QScrollArea):
         inner.setObjectName("AppBg")
         self.col = QtWidgets.QVBoxLayout(inner)
         self.col.setContentsMargins(0, 0, 0, 0)
-        self.col.setSpacing(spacing)
+        self.col.setSpacing(px(spacing))
         self.setWidget(inner)
 
     def add(self, w) -> None:
@@ -402,7 +403,7 @@ def field_row(label: str, *widgets) -> QtWidgets.QWidget:
     w = QtWidgets.QWidget()
     row = QtWidgets.QHBoxLayout(w)
     row.setContentsMargins(0, 0, 0, 0)
-    row.setSpacing(8)
+    row.setSpacing(px(8))
     row.addWidget(_lab(label, "fieldLabel"))
     for x in widgets:
         if isinstance(x, str):

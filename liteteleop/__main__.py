@@ -17,6 +17,7 @@ def main(argv=None) -> int:
     """
     import argparse
     import logging
+    import os
     try:
         from .arm_sdk import import_arm_sdk
         print(f"SDK: {import_arm_sdk()}")
@@ -41,6 +42,9 @@ def main(argv=None) -> int:
     ap.add_argument("--gpeer", default=None, help="从臂夹爪填：主臂的 IP")
     ap.add_argument("--gport", type=int, default=None, help="夹爪 zenoh 端口")
     ap.add_argument("--grip-id", default=None, help="夹爪 topic 里的 grip_id（两端须一致）")
+    ap.add_argument("--ui-scale", type=float, default=None,
+                    help="界面缩放系数覆盖（默认按屏幕可用高度自动定：1080 高 = 1.0；"
+                         "小屏/桌面缩放异常时用来兜底）")
     a = ap.parse_args(argv)
 
     from .settings import load_settings
@@ -55,6 +59,10 @@ def main(argv=None) -> int:
     if a.gpeer: s.gpeer = a.gpeer
     if a.gport: s.gport = a.gport
     if a.grip_id: s.grip_id = a.grip_id
+    # ⚠ 走环境变量而不是参数链：`run()` 建 QApplication 后由 `theme.init_scale()` 读它，
+    #   两处只有一个来源（见 `theme.SCALE_ENV`）。
+    if a.ui_scale is not None:
+        os.environ["LITEARM_TELEOP_UI_SCALE"] = str(a.ui_scale)
     # ⚠⚠ 钉死必须排在**上面那 4 行赋值之后** —— 否则 `s.gcan` 还是空串，
     #    这段就永远不跑（本计划的初稿就写错成了「load_settings() 之后」）。
     if s.gcan:

@@ -10,12 +10,21 @@
 2. **LiteArm 业务令牌**（`--app-bg` / `--ink*` / `--line*` / `--ok|warn|danger` 三态色）。
    这套**才是** `features/**` 里实际在用的主体（亮/暗本来都是 hex）。
 
-## 换算基准
+## 换算基准与缩放
 
 studio 的 `html { font-size: clamp(13px, 1.522vh, 36px) }` 在参考视口 **1920×1080**
 下给出 **1rem ≈ 16.44px**；studio 源码里写的 px 值就是按这个基准调的。
-本模块直接把那些值**按 px 写死**（Qt 是桌面应用，窗口尺寸我们自己定，
-不需要 studio 那套随视口缩放的流体字号）。换算过的值都标了原式。
+本模块把它们按**设计 px** 写下来，再由 `px()` 在启动时乘一个全局系数 `SCALE` ——
+等价于 studio 的流体根字号，只是 Qt 没有 rem，只能自己乘：
+
+- `SCALE = clamp(0.79, 屏幕可用高度 / 1080, 2.19)`，上下限逐字取自 studio 的
+  `clamp(13px, 1.522vh, 36px)` 换算（13/16.44 = 0.79、36/16.44 = 2.19）；
+- 1920×1080 上 `SCALE = 1.0` ⇒ 所有尺寸与设计稿**逐像素一致**（回归测试钉住）；
+- 720p 落到下限 0.79、4K 是 2.0 —— 与 studio 在同样分辨率下的观感一致。
+
+⚠ **凡是成为界面尺寸的数字都要过 `px()`**（字号走 `sans()`/`mono()`，圆角走
+`rad()`，布局里的边距/间距也要）。漏一处不会报错，只会在换分辨率时和别处对不上。
+⛔ 别在调用点自己再乘 `SCALE` —— 二次缩放就是这么来的。
 
 ## ⚠ studio 自己就是硬编码、不跟主题的
 
@@ -37,12 +46,100 @@ studio 的 `html { font-size: clamp(13px, 1.522vh, 36px) }` 在参考视口 **19
 """
 from __future__ import annotations
 
-from typing import Dict
+import os
+from typing import Dict, Tuple
 
 __all__ = [
     "C", "FONT_SANS", "FONT_MONO", "RADIUS", "JOINT_COLORS", "joint_color",
     "sans", "mono", "qss", "TOKENS",
+    "REFERENCE_HEIGHT", "SCALE_MIN", "SCALE_MAX", "SCALE", "scale",
+    "scale_for", "init_scale", "px", "rad", "screen_size", "window_size",
 ]
+
+# ────────────────────────── 全局缩放 ──────────────────────────
+#: 设计基准高度 —— studio 参考视口 1920×1080 的那一维。
+#: ⚠ 只跟**高度**，不混宽高：面板是按高度排的，多出来的高度会全压到底部面板上
+#: （studio issue #45 / PR #46 的结论，换算到本仓三列纵向滚动的版式同样成立）。
+REFERENCE_HEIGHT = 1080.0
+#: 缩放系数的上下限，逐字取自 studio 的 `clamp(13px, 1.522vh, 36px)`：
+#: 13/16.44 = 0.79（再小字就看不清）、36/16.44 = 2.19（更大没有意义）。
+SCALE_MIN, SCALE_MAX = 0.79, 2.19
+#: 环境变量覆盖（`--ui-scale` 也是写它）。现场遇到奇怪的桌面缩放时用它兜底。
+SCALE_ENV = "LITEARM_TELEOP_UI_SCALE"
+
+#: 当前生效的缩放系数。`run()` 在建窗口**之前**调 `init_scale()` 定下来；
+#: 离屏测试直接构造窗口时保持 1.0 ⇒ 与设计稿逐像素一致。
+SCALE = 1.0
+
+#: 屏幕可用区域（逻辑 px）。`init_scale()` 之前给一个足够大的默认值，
+#: 这样不初始化就构造窗口（测试）不会被夹小。
+_SCREEN_SIZE: Tuple[int, int] = (3840, 2160)
+
+
+def scale() -> float:
+    """当前缩放系数。⚠ 给**绘制期**（`paintEvent`）用 —— 那时 `px()` 已按
+    `SCALE` 定死，但字体的磅值/画笔宽度要浮点，不能取整。"""
+    return SCALE
+
+
+def scale_for(height: float) -> float:
+    """屏幕可用高度 → 缩放系数。非有限/零高度一律当 1.0（拿不到屏幕时别乱缩）。"""
+    try:
+        h = float(height)
+    except (TypeError, ValueError):
+        return 1.0
+    if h != h or h <= 0:                     # NaN / 0 / 负
+        return 1.0
+    return max(SCALE_MIN, min(SCALE_MAX, h / REFERENCE_HEIGHT))
+
+
+def px(v: float) -> int:
+    """设计 px → 本机 px。**所有界面尺寸都要过这里**（见模块 docstring）。"""
+    return max(1, int(round(float(v) * SCALE)))
+
+
+def rad(key: str) -> int:
+    """圆角令牌（`RADIUS` 里存的是设计值）→ 本机 px。"""
+    return px(RADIUS[key])
+
+
+def screen_size() -> Tuple[int, int]:
+    """屏幕可用区域（逻辑 px）。窗口尺寸用它夹住，别让窗口比屏幕还大。"""
+    return _SCREEN_SIZE
+
+
+def window_size(width: float, height: float) -> Tuple[int, int]:
+    """设计窗口尺寸 → 缩放后、并**夹到屏幕可用区域**里的尺寸。
+
+    ⚠ 只夹不放大：设计窗口装得下就原样用（用户自己拉大拉小），装不下才贴边
+    （`run()` 见尺寸顶到屏幕就转 `showMaximized()`）。
+    """
+    sw, sh = _SCREEN_SIZE
+    return (min(px(width), sw), min(px(height), sh))
+
+
+def init_scale(app) -> float:
+    """按屏幕可用高度定 `SCALE`（或在设了 `$LITEARM_TELEOP_UI_SCALE` 时用它）。
+
+    ⚠ 必须在**构造任何控件之前**调：px 是在构造时算进 QSS 与布局的。
+    ⚠ 拿不到屏幕（无头环境）就保持 1.0，不猜。
+    """
+    global SCALE, _SCREEN_SIZE
+    screen = app.primaryScreen() if app is not None else None
+    geo = screen.availableGeometry() if screen is not None else None
+    # ⚠ 屏幕尺寸**无条件**记下来，哪怕系数是覆盖值 —— 否则 `--ui-scale 1` 在小屏上
+    #   会把窗口又放回 1560×980，照样伸到屏幕外。
+    if geo is not None:
+        _SCREEN_SIZE = (max(1, geo.width()), max(1, geo.height()))
+    raw = os.environ.get(SCALE_ENV, "").strip()
+    if raw:
+        try:
+            SCALE = max(0.25, min(4.0, float(raw)))
+        except ValueError:
+            SCALE = 1.0
+        return SCALE
+    SCALE = scale_for(geo.height()) if geo is not None else 1.0
+    return SCALE
 
 # ────────────────────────── 颜色令牌 ──────────────────────────
 #: 键名刻意与 studio 的 CSS 变量同名（去掉 `--`、`-` 换 `_`），便于逐条对账。
@@ -131,17 +228,21 @@ FONT_MONO = '"JetBrains Mono", "DejaVu Sans Mono", "Noto Sans Mono", monospace'
 
 
 def sans(size: float, weight: int = 400) -> str:
-    """QSS 用的 sans 字体声明，如 `font-family: ...; font-size: 12px; font-weight: 500`。"""
-    return f"font-family: {FONT_SANS}; font-size: {round(size)}px; font-weight: {weight};"
+    """QSS 用的 sans 字体声明，如 `font-family: ...; font-size: 12px; font-weight: 500`。
+
+    ⚠ `size` 是**设计 px**，这里自动过 `px()` —— 调用点不要再乘 `SCALE`。
+    """
+    return f"font-family: {FONT_SANS}; font-size: {px(size)}px; font-weight: {weight};"
 
 
 def mono(size: float, weight: int = 400) -> str:
     """QSS 用的等宽字体声明。studio 里数值/单位/端口固件串走等宽。"""
-    return f"font-family: {FONT_MONO}; font-size: {round(size)}px; font-weight: {weight};"
+    return f"font-family: {FONT_MONO}; font-size: {px(size)}px; font-weight: {weight};"
 
 
 # ────────────────────────── 圆角 ──────────────────────────
 #: `--radius: 0.625rem` = 10.27px；其余是它的倍数（`index.css:39,194-200`）。
+#: ⚠ 存的是**设计值**，用的时候一律走 `rad(key)`（它会乘 `SCALE`）。
 RADIUS = {
     "sm": 6,        # 0.375rem × 16.44 = 6.16
     "md": 8,        # 0.5rem   × 16.44 = 8.22
@@ -188,15 +289,15 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     {sans(12.5)}
     color: {C['ink']};
     background: {C['card']};
-    border: 1px solid {C['input']};
-    border-radius: {RADIUS['md']}px;
-    padding: 4px 8px;
-    min-height: 16px;
+    border: {px(1)}px solid {C['input']};
+    border-radius: {rad('md')}px;
+    padding: {px(4)}px {px(8)}px;
+    min-height: {px(16)}px;
     selection-background-color: {C['info']};
     selection-color: #ffffff;
 }}
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
-    border: 1px solid {C['ring']};
+    border: {px(1)}px solid {C['ring']};
 }}
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {{
     background: {C['line_soft']};
@@ -207,38 +308,38 @@ QLineEdit::placeholder {{ color: {C['ink_faint']}; }}
 
 QSpinBox::up-button, QSpinBox::down-button,
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
-    width: 14px; border: none; background: transparent;
+    width: {px(14)}px; border: none; background: transparent;
 }}
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
-    image: none; border-left: 3px solid transparent; border-right: 3px solid transparent;
-    border-bottom: 4px solid {C['ink_faint']}; width: 0; height: 0;
+    image: none; border-left: {px(3)}px solid transparent; border-right: {px(3)}px solid transparent;
+    border-bottom: {px(4)}px solid {C['ink_faint']}; width: 0; height: 0;
 }}
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
-    image: none; border-left: 3px solid transparent; border-right: 3px solid transparent;
-    border-top: 4px solid {C['ink_faint']}; width: 0; height: 0;
+    image: none; border-left: {px(3)}px solid transparent; border-right: {px(3)}px solid transparent;
+    border-top: {px(4)}px solid {C['ink_faint']}; width: 0; height: 0;
 }}
 
-QComboBox::drop-down {{ border: none; width: 18px; }}
+QComboBox::drop-down {{ border: none; width: {px(18)}px; }}
 QComboBox::down-arrow {{
-    image: none; border-left: 3px solid transparent; border-right: 3px solid transparent;
-    border-top: 4px solid {C['ink_muted']}; width: 0; height: 0; margin-right: 6px;
+    image: none; border-left: {px(3)}px solid transparent; border-right: {px(3)}px solid transparent;
+    border-top: {px(4)}px solid {C['ink_muted']}; width: 0; height: 0; margin-right: {px(6)}px;
 }}
 QComboBox QAbstractItemView {{
     background: {C['card']};
-    border: 1px solid {C['line']};
-    border-radius: {RADIUS['md']}px;
+    border: {px(1)}px solid {C['line']};
+    border-radius: {rad('md')}px;
     selection-background-color: {C['hover']};
     selection-color: {C['ink']};
     outline: none;
-    padding: 4px;
+    padding: {px(4)}px;
 }}
 
 /* ══════════ 勾选 ══════════ */
-QCheckBox {{ {sans(12.5)} color: {C['ink_strong']}; spacing: 7px; }}
+QCheckBox {{ {sans(12.5)} color: {C['ink_strong']}; spacing: {px(7)}px; }}
 QCheckBox::indicator {{
-    width: 15px; height: 15px;
-    border: 1px solid {C['line_strong']};
-    border-radius: {RADIUS['sm']}px;
+    width: {px(15)}px; height: {px(15)}px;
+    border: {px(1)}px solid {C['line_strong']};
+    border-radius: {rad('sm')}px;
     background: {C['card']};
 }}
 QCheckBox::indicator:hover {{ border-color: {C['ink_subtle']}; }}
@@ -257,10 +358,10 @@ QPushButton {{
     {sans(13)}
     color: {C['primary_foreground']};
     background: {C['primary']};
-    border: 1px solid transparent;
-    border-radius: {RADIUS['lg']}px;
-    padding: 5px 11px;
-    min-height: 16px;
+    border: {px(1)}px solid transparent;
+    border-radius: {rad('lg')}px;
+    padding: {px(5)}px {px(11)}px;
+    min-height: {px(16)}px;
 }}
 QPushButton:hover {{ background: #2e2e2e; }}
 QPushButton:pressed {{ background: #000000; }}
@@ -270,7 +371,7 @@ QPushButton:disabled {{ background: {C['muted']}; color: {C['ink_ghost']}; }}
 QPushButton[variant="outline"] {{
     background: {C['background']};
     color: {C['foreground']};
-    border: 1px solid {C['border']};
+    border: {px(1)}px solid {C['border']};
 }}
 QPushButton[variant="outline"]:hover {{ background: {C['muted']}; }}
 QPushButton[variant="outline"]:disabled {{
@@ -303,10 +404,10 @@ QPushButton[variant="ghost"]:disabled {{
 /* 行进/选中态（studio 用 --chip 深色胶囊表示「开」） */
 QPushButton[variant="toggle"] {{
     background: {C['card']}; color: {C['ink_strong']};
-    border: 1px solid {C['line_strong']};
+    border: {px(1)}px solid {C['line_strong']};
     {sans(14, 600)}
-    padding: 8px 16px;
-    border-radius: 11px;
+    padding: {px(8)}px {px(16)}px;
+    border-radius: {px(11)}px;
 }}
 QPushButton[variant="toggle"]:hover {{ background: {C['hover']}; }}
 QPushButton[variant="toggle"]:checked {{
@@ -320,7 +421,8 @@ QPushButton[variant="toggle"]:disabled {{
 QPushButton[variant="primaryAction"] {{
     {sans(14, 600)}
     background: {C['primary']}; color: {C['primary_foreground']};
-    border: 1px solid transparent; border-radius: 11px; padding: 9px 16px;
+    border: {px(1)}px solid transparent; border-radius: {px(11)}px;
+    padding: {px(9)}px {px(16)}px;
 }}
 QPushButton[variant="primaryAction"]:hover {{ background: #2e2e2e; }}
 QPushButton[variant="primaryAction"]:disabled {{ background: {C['muted']}; color: {C['ink_ghost']}; }}
@@ -349,8 +451,8 @@ QHeaderView::section {{
     color: {C['ink_muted']};
     background: {C['card']};
     border: none;
-    border-bottom: 1px solid {C['line_soft']};
-    padding: 4px 6px;
+    border-bottom: {px(1)}px solid {C['line_soft']};
+    padding: {px(4)}px {px(6)}px;
 }}
 QTableCornerButton::section {{ background: {C['card']}; border: none; }}
 
@@ -366,20 +468,20 @@ QScrollArea {{ background: transparent; border: none; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QAbstractScrollArea::corner {{ background: transparent; }}
 
-QScrollBar:vertical {{ background: transparent; width: 9px; margin: 0; }}
+QScrollBar:vertical {{ background: transparent; width: {px(9)}px; margin: 0; }}
 QScrollBar::handle:vertical {{
-    background: {C['line_strong']}; border-radius: 4px; min-height: 28px;
+    background: {C['line_strong']}; border-radius: {px(4)}px; min-height: {px(28)}px;
 }}
 QScrollBar::handle:vertical:hover {{ background: {C['ink_faint']}; }}
-QScrollBar:horizontal {{ background: transparent; height: 9px; margin: 0; }}
+QScrollBar:horizontal {{ background: transparent; height: {px(9)}px; margin: 0; }}
 QScrollBar::handle:horizontal {{
-    background: {C['line_strong']}; border-radius: 4px; min-width: 28px;
+    background: {C['line_strong']}; border-radius: {px(4)}px; min-width: {px(28)}px;
 }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
 /* ══════════ 分隔线 ══════════ */
-QFrame[role="separator"] {{ background: {C['line_soft']}; border: none; max-height: 1px; }}
+QFrame[role="separator"] {{ background: {C['line_soft']}; border: none; max-height: {px(1)}px; }}
 
 /* ══════════ 提示气泡 ══════════ */
 QToolTip {{
@@ -387,8 +489,8 @@ QToolTip {{
     color: {C['chip_fg']};
     background: {C['chip']};
     border: none;
-    border-radius: {RADIUS['md']}px;
-    padding: 5px 8px;
+    border-radius: {rad('md')}px;
+    padding: {px(5)}px {px(8)}px;
 }}
 """
 

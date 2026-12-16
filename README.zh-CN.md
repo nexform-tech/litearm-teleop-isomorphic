@@ -70,6 +70,23 @@ worker 一概加载随包 SDK 的**出厂标定**（`litegrip/factory_calibratio
 sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
 ```
 
+### 界面缩放
+
+界面按**屏幕可用高度**自动缩放：系数 = 高度 ÷ 1080，夹在 0.79 与 2.19 之间
+（与 `litearm-studio` 的流体字号同口径）。1920×1080 上系数为 1，与设计稿逐像素一致；
+720p 落到下限，4K 是 2.0。窗口同时被夹到屏幕可用区域内，装不下就直接最大化 ——
+换到 RDK X5、小屏工控机这类机器上不会再出现"界面比屏幕还大"。
+
+桌面自带的缩放（GNOME 的 200%、Xfce 的 `Xft.dpi`、镜像里预置的 `QT_SCALE_FACTOR`）
+会在本应用之上**再叠一次**，表现是界面比设计大一倍。用系数覆盖它：
+
+```bash
+python -m liteteleop --role master --cdc /dev/ttyACM0 --ui-scale 1
+```
+
+环境变量 `LITEARM_TELEOP_UI_SCALE` 与 `--ui-scale` 等价（后者只是写它）。先按 1.0
+试；字太小再往上调 0.1。
+
 ## 适用范围
 
 | | |

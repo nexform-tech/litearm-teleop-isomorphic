@@ -41,7 +41,7 @@ from typing import Deque, List, Optional, Sequence, Tuple
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from .cards import Badge, Card, SegmentedControl
-from .theme import C, FONT_MONO, FONT_SANS, RADIUS, joint_color, mono, sans
+from .theme import C, FONT_MONO, FONT_SANS, joint_color, mono, px, rad, scale, sans
 from ..wire import N_JOINTS
 
 __all__ = [
@@ -135,7 +135,7 @@ class MetricsChart(QtWidgets.QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(210)
+        self.setMinimumHeight(px(210))
         self._times: List[float] = []
         self._series: List[List[Optional[float]]] = []    # 每轴一条
         self._colors: List[QtGui.QColor] = []
@@ -158,9 +158,9 @@ class MetricsChart(QtWidgets.QWidget):
     def paintEvent(self, _ev) -> None:
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        r = self.rect().adjusted(0, 4, -1, -1)
+        r = self.rect().adjusted(0, px(4), -1, -1)
 
-        left, right, top, bottom = 46, 6, 8, 24
+        left, right, top, bottom = px(46), px(6), px(8), px(24)
         plot = QtCore.QRectF(r.left() + left, r.top() + top,
                              max(10, r.width() - left - right),
                              max(10, r.height() - top - bottom))
@@ -194,7 +194,9 @@ class MetricsChart(QtWidgets.QWidget):
             return plot.bottom() - (v - lo) / (hi - lo) * plot.height()
 
         # ── y 网格线 + 刻度（x 网格按 studio 是**关**的）──
-        p.setFont(QtGui.QFont(FONT_MONO.split(",")[0].strip('"'), 7))
+        f_tick = QtGui.QFont(FONT_MONO.split(",")[0].strip('"'))
+        f_tick.setPointSizeF(7 * scale())
+        p.setFont(f_tick)
         for tv in ticks:
             y = y_of(tv)
             if not (plot.top() - 1 <= y <= plot.bottom() + 1):
@@ -203,8 +205,8 @@ class MetricsChart(QtWidgets.QWidget):
             p.drawLine(QtCore.QPointF(plot.left(), y), QtCore.QPointF(plot.right(), y))
             p.setPen(QtGui.QPen(QtGui.QColor(C["chart_tick"]), 1))
             # ⚠ 夹住：最下面那条刻度的数字不许压到 x 轴时间标签那一带
-            ty = min(max(y, r.top() + 7), plot.bottom() - 7)
-            p.drawText(QtCore.QRectF(r.left(), ty - 7, left - 6, 14),
+            ty = min(max(y, r.top() + px(7)), plot.bottom() - px(7))
+            p.drawText(QtCore.QRectF(r.left(), ty - px(7), left - px(6), px(14)),
                        QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter,
                        f"{tv:g}")
 
@@ -221,21 +223,21 @@ class MetricsChart(QtWidgets.QWidget):
             # x 刻度：上限 6 条、不旋转（`MetricsPanel.tsx:112`）。
             # ⚠ 还要按**标签宽度**再收一次 —— 时间串 "HH:MM:SS" 等宽约 52px，
             #    只按 6 条算会在窄栏里挤成一团（离屏截图量的）。
-            want = max(2, min(6, int(plot.width() // 62)))
+            want = max(2, min(6, int(plot.width() // px(62))))
             step = max(1, (n - 1) // max(1, want - 1))
             p.setPen(QtGui.QPen(QtGui.QColor(C["chart_tick"]), 1))
             for i in range(n - 1, -1, -step):
                 ts = time.strftime("%H:%M:%S", time.localtime(self._times[i]))
                 # ⚠ 也夹住：否则首尾两个标签会被画到图框外、只剩半截
-                tx = min(max(x_of(i) - 26, plot.left()), plot.right() - 52)
-                p.drawText(QtCore.QRectF(tx, plot.bottom() + 3, 52, 14),
+                tx = min(max(x_of(i) - px(26), plot.left()), plot.right() - px(52))
+                p.drawText(QtCore.QRectF(tx, plot.bottom() + px(3), px(52), px(14)),
                            QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop, ts)
 
             # ── 曲线 ──
             for si, s in enumerate(self._series):
                 if si >= len(self._colors):
                     break
-                pen = QtGui.QPen(self._colors[si], 1.5)
+                pen = QtGui.QPen(self._colors[si], 1.5 * scale())
                 pen.setCapStyle(QtCore.Qt.RoundCap)
                 pen.setJoinStyle(QtCore.Qt.RoundJoin)
                 p.setPen(pen)
@@ -252,7 +254,8 @@ class MetricsChart(QtWidgets.QWidget):
         # ── 无数据/断连：**图框保留**，只叠加说明（studio `MetricsPanel.tsx:187-192`）
         if self._notice:
             p.setPen(QtGui.QPen(QtGui.QColor(C["ink_faint"]), 1))
-            f = QtGui.QFont(FONT_SANS.split(",")[0].strip('"'), 10)
+            f = QtGui.QFont(FONT_SANS.split(",")[0].strip('"'))
+            f.setPointSizeF(10 * scale())
             p.setFont(f)
             p.drawText(plot, QtCore.Qt.AlignCenter, self._notice)
 
@@ -310,21 +313,21 @@ class MetricsCard(Card):
 
         # ── 图 + 右栏图例 ──
         mid = QtWidgets.QHBoxLayout()
-        mid.setSpacing(10)
+        mid.setSpacing(px(10))
         self.chart = MetricsChart()
         mid.addWidget(self.chart, 1)
 
         legend_box = QtWidgets.QWidget()
-        legend_box.setFixedWidth(112)
+        legend_box.setFixedWidth(px(112))
         self._legend = QtWidgets.QVBoxLayout(legend_box)
         self._legend.setContentsMargins(0, 0, 0, 0)
-        self._legend.setSpacing(2)
+        self._legend.setSpacing(px(2))
         self.rows: List[Tuple[QtWidgets.QFrame, QtWidgets.QLabel, QtWidgets.QLabel]] = []
         for i in range(joint_count):
             self._legend.addWidget(self._make_legend_row(i))
         self._legend.addStretch(1)
         btnrow = QtWidgets.QHBoxLayout()
-        btnrow.setSpacing(6)
+        btnrow.setSpacing(px(6))
         self.btn_all = QtWidgets.QPushButton("全选")
         self.btn_none = QtWidgets.QPushButton("清空")
         for b in (self.btn_all, self.btn_none):
@@ -332,8 +335,8 @@ class MetricsCard(Card):
             b.setCursor(QtCore.Qt.PointingHandCursor)
             b.setStyleSheet(
                 f"QPushButton {{ {sans(11.5)} color: {C['ink_muted']}; background: {C['card']};"
-                f" border: 1px solid {C['line']}; border-radius: {RADIUS['md']}px;"
-                f" padding: 3px 9px; }}"
+                f" border: {px(1)}px solid {C['line']}; border-radius: {rad('md')}px;"
+                f" padding: {px(3)}px {px(9)}px; }}"
                 f"QPushButton:hover {{ background: {C['hover']}; }}")
             btnrow.addWidget(b)
         self.btn_all.clicked.connect(self.select_all)
@@ -354,10 +357,10 @@ class MetricsCard(Card):
         row.setCursor(QtCore.Qt.PointingHandCursor)
         row.setToolTip(f"J{i + 1} —— 点击可隐藏/显示这条曲线")
         lay = QtWidgets.QHBoxLayout(row)
-        lay.setContentsMargins(2, 1, 2, 1)
-        lay.setSpacing(5)
+        lay.setContentsMargins(px(2), px(1), px(2), px(1))
+        lay.setSpacing(px(5))
         bar = QtWidgets.QLabel()
-        bar.setFixedSize(11, 3)
+        bar.setFixedSize(px(11), px(3))
         name = QtWidgets.QLabel(f"J{i + 1}")
         name.setStyleSheet(f"QLabel {{ {mono(11, 600)} color: {C['ink_strong']}; }}")
         val = QtWidgets.QLabel("—")
