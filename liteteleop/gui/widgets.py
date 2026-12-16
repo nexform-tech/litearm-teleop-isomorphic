@@ -13,6 +13,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ..arm_worker import Snapshot
 from ..wire import N_JOINTS
+from .theme import px
 
 __all__ = ["JointTable", "OK_BRUSH", "BAD_BRUSH", "ERR_ENABLED"]
 
@@ -58,10 +59,10 @@ class JointTable(QtWidgets.QTableWidget):
             # ⚠ 字体必须用 `setFont` 直接设 —— 只写在 QSS 里改不动 Qt 算行高用的字体，
             #   实测行高仍是 25px（QSS 是绘制期生效），7 行就装不下被裁。
             f = QtGui.QFont(self.font())
-            f.setPixelSize(11)
+            f.setPixelSize(px(11))
             self.setFont(f)
             self.horizontalHeader().setFont(f)
-            self.verticalHeader().setDefaultSectionSize(21)
+            self.verticalHeader().setDefaultSectionSize(px(21))
             self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
             self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
             self._lock_height()
@@ -97,7 +98,7 @@ class JointTable(QtWidgets.QTableWidget):
         **最后一行 J7 被裁掉** —— 而这一列里恰好有 `err` 这个唯一判据。
         """
         h = (self.horizontalHeader().height()
-             + sum(self.rowHeight(r) for r in range(N_JOINTS)) + 2)
+             + sum(self.rowHeight(r) for r in range(N_JOINTS)) + px(2))
         if h != self.height():
             self.setFixedHeight(h)
 
@@ -108,7 +109,7 @@ class JointTable(QtWidgets.QTableWidget):
         n = self.columnCount()
         avail = self.viewport().width()
         if avail > 0:
-            each = max(28, avail // n)      # 夹一个下限，太窄就让文字自己省略
+            each = max(px(28), avail // n)      # 夹一个下限，太窄就让文字自己省略
             for c in range(n):
                 self.setColumnWidth(c, each)
         self._lock_height()

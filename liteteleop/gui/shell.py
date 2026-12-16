@@ -24,7 +24,7 @@ from typing import Dict, List
 from PyQt5 import QtCore, QtWidgets
 
 from .cards import MetricTile, StatusPill
-from .theme import C, mono, sans
+from .theme import C, mono, px
 
 __all__ = ["TopBar", "TOPBAR_H"]
 
@@ -40,12 +40,12 @@ class TopBar(QtWidgets.QFrame):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedHeight(TOPBAR_H)
+        self.setFixedHeight(px(TOPBAR_H))
         self.setStyleSheet(
-            f"TopBar {{ background: {C['card']}; border-bottom: 1px solid {C['border']}; }}")
+            f"TopBar {{ background: {C['card']}; border-bottom: {px(1)}px solid {C['border']}; }}")
         lay = QtWidgets.QHBoxLayout(self)
-        lay.setContentsMargins(18, 0, 18, 0)
-        lay.setSpacing(12)
+        lay.setContentsMargins(px(18), 0, px(18), 0)
+        lay.setSpacing(px(12))
 
         # ⚠ 原来这里有个「遥操控制台」标题（studio 的 `TopBar` 左侧那个 16.44px/700 的
         #   `text-base`）。**2026-09-29 用户裁决去掉** —— 那六个字不提供任何信息
@@ -57,7 +57,7 @@ class TopBar(QtWidgets.QFrame):
         #: 由 `main_window` 调 `add_connect()` 把 `pages.TeleopPage.connect_bar` 放进来。
         self.slot = QtWidgets.QHBoxLayout()
         self.slot.setContentsMargins(0, 0, 0, 0)
-        self.slot.setSpacing(8)
+        self.slot.setSpacing(px(8))
         lay.addLayout(self.slot)
 
         self.pill = StatusPill("未连接")

@@ -89,6 +89,29 @@ the arm's CDC port:
 sudo ip link set can0 type can bitrate 1000000 && sudo ip link set can0 up
 ```
 
+### Screen scaling
+
+The UI scales with the screen height: factor = height / 1080, clamped to
+0.79-2.19, the same range as `litearm-studio`'s fluid root font size. At
+1920x1080 the factor is 1 and the UI matches the design pixel for pixel — the
+taskbar does not count: the factor uses the full screen height, and only the
+window clamp uses the available area. At 720p the factor lands on the floor,
+at 4K on 2.0. The window is clamped to the available screen area and maximized
+when the design size does not fit, so a small panel or an RDK X5 no longer
+shows a UI larger than the screen.
+
+A desktop-level scale (GNOME at 200%, the Wayland scale) is already accounted
+for: on a 1080p panel at 200% the logical factor is 0.5 and the text is still
+12 device pixels, as designed. `--ui-scale` is a factor in device pixels —
+1.0 is the design size regardless of the desktop scale:
+
+```bash
+python -m liteteleop --role master --cdc /dev/ttyACM0 --ui-scale 1
+```
+
+The `LITEARM_TELEOP_UI_SCALE` environment variable is equivalent (`--ui-scale`
+just writes it). Start at 1.0 and raise it by 0.1 if the text is too small.
+
 ## Scope
 
 | | |
